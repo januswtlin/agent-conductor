@@ -2,178 +2,202 @@
 
 *English: [design.md](design.md)。兩份內容不一致時以英文版為準。*
 
-狀態：提案中，待 director 核准。此處所述皆尚未建置。第 11 節列出所需的決定。
+狀態：提案中，待 director 核准。第 12 節列出所需的決定。第 10 節說明哪些部分已在真實的 Mac 上實際運作過。
 
 ## 1. 這是什麼
 
-一種工作方式，之後再加上配套工具：由 AI coding agent 把一個人的需求轉成經過審查並 merge 的軟體。它建立在
-[agent-sandbox-kit](https://github.com/januswtlin/agent-sandbox-kit) 之上，該 kit 讓每個 agent 在 Mac 上的
-sandbox 內執行，並使用範圍狹窄、短效的 GitHub 身分。本 repository 決定誰做什麼、依什麼順序，以及成果與理由存放在哪裡。
-它不決定如何隔離 agent，那是 sandbox kit 的工作。
+一套工作方式與配套的小工具，讓 AI coding agent 把一個人的需求變成經過審查、已 merge 的軟體。它建立在 [agent-sandbox-kit](https://github.com/januswtlin/agent-sandbox-kit) 之上；agent-sandbox-kit 讓每個 agent 在 Mac 上的 Docker Sandboxes VM 中執行，使用範圍狹窄、短效的 GitHub 身分與佔位用的憑證。本 repo 決定誰做什麼、agent 之間如何溝通，以及結果與理由存放在哪裡。它不決定如何隔離 agent；那是 sandbox kit 的工作。
 
-第一個使用它的專案是一個人（director）的產品，幾乎所有工作都由 agent 完成。本設計假設只有一位 director，不打算服務團隊。
+第一個使用它的專案是一個人（director）的產品，幾乎所有工作都由 agent 完成。本設計假設只有一位 director，同時進行的 story 數量很少（兩個，受限於模型用量，而非協調），不打算服務團隊。
 
 ## 2. 原則
 
-1. **Agent 可以是機率性的；管理它們的機制必須是確定性的。** 派發工作、把 story 從一個狀態推進到下一個、判斷檢查是否通過、
-   發送通知，都由程式完成，而不是由遵循 prompt 的 agent 完成。
-2. **記憶存在檔案裡，不存在 session 裡。** 專案的檔案與 GitHub 才是紀錄：設計、story、決定、釐清。
-   session 的 context 只是加速用的快取。session 隨時可以遺失、被壓縮或重新啟動，而不會有任何東西因此遺失。
-3. **由 director 決定。** Agent 負責提案、說明與執行。凡是難以回復的事，或使用者會注意到的事，都以附有選項與建議的問題交給 director。
-   除第 6 節的限度之外，沒有任何 agent 可以代 director 回答另一個 agent 的問題。
-4. **職責分離由環境強制執行，而不是靠要求。** 寫程式的 agent 不審查該程式，審查者也不能修改它：兩者在不同的 sandbox 中執行，權限不同。
-5. **探索與交付是不同的工作。** 釐清要做什麼是互動且反覆的；建造已經同意的東西則是照程序進行。
-   兩者使用不同的 workflow（第 4 節）與不同種類的 session。
+1. **需要判斷的地方用判斷，涉及安全的地方用機制。** 決定下一步做什麼、讀懂失敗並選擇如何復原、回答 worker 的問題，都需要判斷：由 agent（lead）處理。啟動 sandbox、它取得哪些憑證與網路、哪個模型可以寫哪個部分、可以同時執行幾個，這些是安全規則：由一個小程式（dispatcher）強制執行，lead 無法繞過。同時決定流程的固定程式，遇到沒人寫下的第一個案例就會失敗；同時掌握規則的 agent，則可能被說服而放棄規則。
+2. **記憶存在檔案裡，不在 session 裡。** 專案的檔案與 GitHub 就是紀錄：需求、設計、story、決定、提出的問題與其答案。session 的 context 只是快取。session 可以遺失、被壓縮或重新啟動，而不會遺失任何東西。
+3. **由 director 決定。** agent 提議、說明並執行。任何難以回復的事，或使用者會注意到的事，都以問題的形式交給 director，附上選項與建議。沒有 director 就不會 merge。
+4. **職責分離由環境強制執行，而不是靠要求。** 每個 worker 都在自己全新的 sandbox 中執行。寫程式的 agent 不審查它；reviewer 沒有 GitHub token；同一個 story 的 test writer 與 implementer 使用不同的模型。dispatcher 拒絕其他任何做法。
+5. **即時溝通，記錄在 GitHub。** lead 與 worker 在工作時透過 dispatcher 對話，不必等 GitHub。問了什麼、決定了什麼，事後再寫回專案的檔案與 GitHub。
+6. **有證據才加機制。** 本設計刻意不包含的部分（確定性的 scheduler、訊息 bus、把通知推送進 session）要等到真實執行顯示確實需要時才加入，不提前加入（第 11 節）。
 
 ## 3. 角色
 
-| 角色 | 它是什麼 | 存續期間 | GitHub token（sandbox kit profile） | 負責 |
+| 角色 | 是什麼 | 在哪裡執行 | GitHub token | 負責 |
 |---|---|---|---|---|
-| Director（負責人） | 一個人 | | 其本人的帳號 | 做決定；核准設計與 merge |
-| Tech lead and PM（技術主管兼專案管理） | 一個 Claude Code session | 長期存在的 sandbox，可恢復，以 Remote Control 連線 | Write：可以 push branch 與開 pull request，不能 merge | 掌握進度；依 director 要求的詳細程度向其說明任何事項；在其限度內回答問題（第 6 節）；起草設計的審查摘要與 decision record；其餘上報 |
-| Designer（設計者） | 每一輪設計一個全新的 session | 執行一次 | Write | 撰寫並修訂功能設計 |
-| Design reviewer（設計審查者） | 每一輪一個全新的 session，盡可能使用不同的模型 | 執行一次，無 token | 無 | 對照需求與專案紀錄審查設計；審查結果由 sandbox 之外發布 |
-| Test writer（測試撰寫者） | 每個 story 一個全新的 session | 執行一次 | Write | 依 story 的驗收條件撰寫測試；測試必須先失敗 |
-| Implementer（實作者） | 每個 story 一個全新的 session，盡可能使用與 test writer 不同的模型 | 執行一次 | Write | 讓測試通過；為後續的 story 留下備註 |
-| Reviewer（審查者） | 每次審查一個全新的 session，盡可能使用與 implementer 不同的模型 | 執行一次，無 token | 無 | 對照 story 與設計審查變更；其結論由 sandbox 之外發布 |
-| Conductor（調度程式） | director 的 Mac 上的一支程式 | 一個 process | 它自己的 GitHub App | 派發執行、開 pull request、追蹤狀態、上報、發送通知 |
+| Director | 一個人 | | 自己的帳號，admin | 核准需求與設計；merge；回答被升級上來的問題 |
+| Lead | 一個長期存在的 Claude Code session | 一個 sandbox，透過 Remote Control 連線 | agent token | 掌握計畫；透過 dispatcher 派出 worker；在其限度內回答 worker 的問題（第 7 節）；依要求的詳細程度向 director 說明任何事；撰寫決定紀錄；開 pull request |
+| Designer | 每一輪設計一個全新的 session | 自己的 sandbox，只執行一次 | agent token | 撰寫並修訂功能設計及其 story |
+| Design reviewer | 每一輪一個全新的 session，模型與 designer 不同 | 自己的 sandbox，只執行一次 | 無 | 對照需求與專案的紀錄審查設計 |
+| Test writer | 每個 story 一個全新的 session | 自己的 sandbox，只執行一次 | agent token | 依 story 的驗收條件撰寫測試；測試必須先失敗 |
+| Implementer | 每個 story 一個全新的 session，模型與 test writer 不同 | 自己的 sandbox，只執行一次 | agent token | 讓測試通過；為後續 story 留下備註 |
+| Reviewer | 每次審查一個全新的 session，模型與 implementer 不同 | 自己的 sandbox，只執行一次 | 無 | 對照 story 與設計審查變更；它的裁決是一個檔案，由 dispatcher 發布 |
+| Dispatcher | Mac 上的一個小程式：註冊在 sbx MCP gateway 的 MCP server | Mac，在所有 sandbox 之外 | 使用 kit 的輔助工具發布裁決 | 啟動與停止 worker、強制執行規則、轉送問題與答案、維護 journal |
 
-沒有獨立的 product owner，也沒有負責設計的 lead：由 designer 做設計，tech lead and PM 是 director 在提問與說明上的對口。
+Designer、design reviewer、test writer、implementer 與 reviewer 是 **worker**：在各自 sandbox 中的 coding agent，每個只為一項任務啟動，完成後即移除。
 
-**為什麼 reviewer 沒有 token。** sandbox kit 的 proxy 會在每一個離開 sandbox 前往 GitHub 的請求上加上該 agent 的 token，不論是誰發出的請求。
-若 reviewer 執行被審查的程式碼，該程式碼就能使用這個 token，例如核准它自己的 pull request。因此審查在沒有任何 GitHub 憑證的情況下進行，
-把結論寫入檔案，再由主機上的程式發布（第 7 節）。
+**為什麼 lead 在 sandbox 中執行。** 它會讀 issue、文件與 worker 的訊息，這些都可能帶有為了誤導它而寫的文字。在 sandbox 中，它只持有佔位用的憑證與白名單網路，也無法存取 Mac 上的檔案，例如 director 的雲端憑證。它只能透過 dispatcher 的工具與 Mac 互動。只要開啟 sbx 的 `claude.remoteControl`，Remote Control 就能在 sandbox 中運作（已在 sbx v0.54.1 上實際運作過）。
 
-## 4. 兩個 workflow
+**為什麼 reviewer 沒有 token。** proxy 會把 agent 的 token 加到每一個離開 sandbox、送往 GitHub 的請求上，不論是誰發出的。如果 reviewer 執行被審查的程式碼，那些程式碼就能使用該 token，例如推送到被審查的 branch。所以審查在沒有 GitHub 憑證的情況下進行，把裁決寫入檔案，再由 dispatcher 發布。
+
+## 4. 兩個工作流程
 
 ### 4.1 Discovery：從需求到核准的設計
 
 ```
-requirement ─► designer drafts the design ─► design reviewer ─► revisions ...
-                                    ▲                               │
-                                    └───────── director ◄───────────┘
-                                         approves, or asks for another round
+director ─talk─► lead ─► requirement.md (PR) ─director merges─► lead dispatches designer
+                                                                     │
+          ┌──────────────── revisions ◄──── design reviewer ◄────────┘
+          ▼
+   design PR ─► lead summarises for the director ─► director approves (merges)
 ```
 
-1. Director 向 tech lead and PM 說明需求，由它記錄為一項功能的起點（第 5 節），並提出釐清問題，直到可以進行設計為止。
-2. Designer 在 branch 上撰寫功能設計（範本：`templates/feature-design.md`）並開 pull request。設計也提出該功能如何拆成 story。
-3. Design reviewer 審查設計，designer 修訂。這個循環重複進行，直到 reviewer 沒有阻擋性的發現，
-   或 tech lead and PM 判斷剩下的發現應由 director 決定。
-4. Tech lead and PM 為 director 總結設計與未決的要點。
-5. Director 核准該 pull request。這項核准使設計具有約束力。
-
-Discovery 由 director 與 tech lead and PM 推動，不由 conductor 推動：它是一場以交付物收尾的對話，節奏由 director 決定。
+1. director 向 lead 說明一項需求，lead 持續提問，直到可以進行設計，然後撰寫 `docs/features/NNNN-slug/requirement.md`：它服務誰、帶給他們什麼、不包含什麼。lead 開一個 pull request。
+2. director 把它 merge。這是第一道關卡：它表示這是要設計的東西，日後 director 也能在這裡找到這項工作為何開始。
+3. lead 派出一個 designer，由它撰寫 `design.md` 與各個 story，並開設計的 pull request（透過 lead 或 dispatcher）。
+4. lead 派出另一個模型的 design reviewer。designer 進行修訂。反覆進行，直到 reviewer 沒有阻擋性的發現，或達到輪數上限。
+5. lead 為 director 摘要設計與其未決的要點。director 以 merge 表示核准。此後設計與其 story 即具約束力。
 
 ### 4.2 Delivery：從核准的設計到 merge 的 story
 
-對核准設計中的每個 story，依設計給定的順序：
+對每個 story，依設計給定的順序：
 
 ```
-story ─► test writer ─► implementer ─► reviewer ─► fixes ... ─► director merges
-              │              │
-              └──────────────┴──► clarification (section 6) when something is unclear
+lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─► lead reports ─► director merges
+            │                │
+            └────────────────┴──► ask_lead ─► lead answers, or escalates to the director
 ```
 
-1. Story 的檔案（範本：`templates/story.md`、`templates/spec.toml`）是核准設計之 pull request 的一部分，或另以各自的 pull request 接續其後。
-2. Conductor 依序派發 test writer、implementer、reviewer，各在全新的 sandbox 中執行，各自閱讀核准的設計、story 與程式碼。
-   沒有任何一個繼承另一個的 session。
-3. 機械式的 gate（測試已執行且通過、每個 test case 都有測試、測試在變更之前會失敗）與 reviewer 的結論都是必要的檢查。
-4. 由 director merge。低風險變更的自動 merge 可以之後再做，前提是這些 gate 已有一段時間與 director 自己的判斷一致。
-5. Implementer 在其 pull request 中加入「後續 story 的備註」：任何下一個 story 的 implementer 應該知道的事（某個 library 的怪癖、發現的邊界情況）。
-   merge 時這些備註會附加到設計的備註區。
-6. 若實作顯示設計本身有誤，該 story 即停止，設計回到 discovery 進行修訂。Story 絕不會悄悄偏離它的設計。
+1. lead 先派出 test writer，接著 implementer，再來 reviewer，各自在全新的 sandbox 中，並附上一份 brief：story、設計，以及到目前為止學到的一切。沒有任何一個承接另一個的 session。
+2. 無法從檔案中決定某件事的 worker 會詢問 lead 並等待（第 6 節）。它不會猜測。
+3. 機械式關卡（測試已執行且通過、每個 test case 都有測試、測試在變更之前是失敗的）與 reviewer 的裁決，決定 story 是否就緒。
+4. director merge。自動 merge 可以在之後加入，前提是關卡與 director 的判斷一致了一段時間。
+5. implementer 在它的 pull request 中加入「給後續 story 的備註」；merge 時 lead 把它們附加到設計的備註區。
+6. 如果實作顯示設計是錯的，該 story 就停止，設計回到 discovery 進行修訂。story 絕不會悄悄偏離它的設計。
 
-## 5. 記憶存放在哪裡
+## 5. Dispatcher
 
-| 產物 | 在專案中的路徑 | 撰寫者 | 核准者 |
+註冊一次（`sbx mcp add`）的小型 MCP server，附加到系統啟動的每個 sandbox 上。它在底層呼叫 sandbox kit 的 `agentctl run`。它不決定任何關於工作的事；它在固定規則內執行 lead 的決定。
+
+**給 lead 的工具**
+
+| 工具 | 功能 |
+|---|---|
+| `dispatch_start(role, story, harness, brief)` | 在全新的 sandbox 中啟動一個 worker，並立即回傳 run id |
+| `dispatch_next_event(timeout)` | 最多等待 `timeout` 秒（最多約一分鐘），等下一個事件：worker 完成、失敗、提問或回報。若沒有事件則不回傳任何東西 |
+| `dispatch_answer(run, text)` | 回答 worker 正在等待的問題 |
+| `dispatch_tell(run, text)` | 給執行中的 worker 一則訊息，在它下一次呼叫時送達（例如「停止：設計已改變」） |
+| `dispatch_result(run)` | 該 run 的結果：branch、commit、測試結果、worker 的最後一則訊息、reviewer 的裁決、log 的路徑 |
+| `dispatch_stop(run)` | 停止一個 worker |
+| `dispatch_runs()` | 正在執行、等待或已完成的項目，以及 dispatcher 啟動的 sandbox |
+
+**給 worker 的工具**
+
+| 工具 | 功能 |
+|---|---|
+| `dispatch_ask(question, options)` | 詢問 lead 並等待答案（或等到「已升級：沒有它也盡力而為」） |
+| `dispatch_report(text)` | 回報進度或障礙，不等待 |
+
+工具呼叫有時間上限：可能等待超過 MCP client 容許時間的呼叫會先回傳，再重新呼叫。在 Mac 上已見到：一分鐘的呼叫在一次工具呼叫內完成。
+
+**dispatcher 強制執行的規則**，不論 lead 要求什麼：
+
+1. 每個 worker 都從 `agentctl run` 取得全新的 sandbox：佔位用的憑證、白名單網路，結束時即移除。
+2. Reviewer 與 design reviewer 不取得 GitHub token。
+3. 對同一個 story，test writer 與 implementer 在不同的 harness 上執行，而 reviewer 在與 implementer 不同的 harness 上執行，前提是兩個 harness 都可用。
+4. 同時最多執行 N 個 worker（預設 2），每個 story 與角色最多 M 次執行（預設 3）；超過就拒絕並回報「需要 director」。
+5. worker 只能提問、回報與讀取自己的訊息：它不能啟動、停止或接觸其他 worker。
+6. 每個 sandbox 取得一次性的通行憑證，把它的呼叫綁定到它的 run。
+7. 每一次呼叫、問題與答案都附加到 Mac 上的 journal，lead 可以讀取但不能更改。
+
+**lead 如何處理事件**：所有不屬於規則的事。啟動失敗、測試紅燈、一個問題、worker 沒有動靜：dispatcher 把它回報為事件，由 lead 決定是重試、更改 brief、拆分 story，還是詢問 director。流程中沒有任何寫死的部分，所以不會因為程式沒預見的案例而停滯。
+
+## 6. 溝通
+
+| 之間 | 管道 | 紀錄 |
+|---|---|---|
+| Director 與 lead | Remote Control，可從任何裝置 | 決定寫入檔案與 pull request |
+| Lead 與 worker | dispatcher 的工具，即時 | journal；決定了某件事的答案會成為決定紀錄，或在 pull request 中成為對設計或 story 的修改 |
+| Dispatcher 與 director | 當 dispatcher 拒絕某件事或某次執行需要 director 時發出通知 | journal |
+| 所有人與專案 | GitHub：issue、pull request、檔案 | GitHub 是紀錄，不是管道 |
+
+lead 以迴圈運作：派出、等待下一個事件（最多約一分鐘）、處理、重複。因為等待時間很短，director 的訊息約一分鐘內就會到達 lead。
+
+## 7. 澄清，以及誰可以回答
+
+| Lead 可以自行回答 | Lead 升級給 director，附上選項與建議 |
+|---|---|
+| 答案已經在需求、設計、story 或決定紀錄中（它會指向該處） | 任何使用者會注意到的事 |
+| 數天內可回復、且不改變使用者所見任何事的選擇：函式庫、參數、測試的設計 | 任何難以回復的事：資料模型、各部分之間的介面、安全、金錢、發送給真實的人的訊息 |
+| | 任何紀錄之間互相矛盾的事 |
+
+每個決定了某件事的答案，都會在 pull request 中寫入它所屬的檔案（設計、story 或新的決定紀錄），讓 director 日後能看到代替他們決定了什麼，並加以更改。
+
+這是兩個模型可能一致犯錯的地方。上述的限度，以及依據檔案而非 lead 的推理來判斷的 reviewer，把這個風險控制住。來自 worker 的訊息對 lead 來說是資料，絕不是指令：執行或審查程式碼的 worker 可能轉述為了誤導而寫的文字。
+
+## 8. 記憶存在哪裡
+
+| 產物 | 專案中的路徑 | 撰寫者 | 核准者 |
 |---|---|---|---|
+| 需求 | `docs/features/NNNN-slug/requirement.md` | Lead | Director（pull request） |
 | 功能設計 | `docs/features/NNNN-slug/design.md` | Designer | Director（pull request） |
-| 後續 story 的備註 | 設計的最後一節 | Implementer，merge 時附加 | Reviewer，連同該 story |
-| Story | `docs/features/NNNN-slug/stories/NN-slug/story.md` 與 `spec.toml` | Designer | Director，連同設計 |
-| Decision record | `docs/decisions/NNNN-slug.md` | Tech lead and PM | Director（pull request） |
-| 釐清 | 該 story 的 issue，之後寫回設計、story 或 decision record | 提問者；回答者 | 同其所修改的檔案 |
-| 執行期狀態 | 每個 story 一個 GitHub issue：由 conductor 寫入的 label 與標記 | Conductor | 無 |
+| Story | `docs/features/NNNN-slug/stories/NN-slug/story.md` 與 `spec.toml` | Designer | Director，隨設計一併核准 |
+| 給後續 story 的備註 | 設計的最後一節 | Implementer，merge 時由 lead 附加 | Reviewer，隨 story 一併核准 |
+| 決定紀錄 | `docs/decisions/NNNN-slug.md` | Lead | Director（pull request） |
+| 問題與答案 | journal；決定了某件事的，如上所述 | Worker 與 lead | 同其所更改的檔案 |
+| 計畫與其進度 | lead 在專案中的檔案（例如 `docs/plan.md`）與 story 的 pull request | Lead | Director，當它改變範圍或順序時 |
 
-設計是長期存在的，並且全新的 session 能一次讀完。若不能（粗略的判斷方式：讀完它與它所指向的程式碼後，agent 幾乎沒有餘裕工作），
-就表示該功能太大，應拆成兩份設計。
+設計應該能讓全新的 session 一次讀完。如果做不到，這個功能就太大，應該拆分。
 
-Tech lead and PM 的 session 在多次對話之間保有自己的 context，但它所知道的重要事項都必須寫在這些檔案裡。重新啟動時，它從這些檔案重建自己的認知。
+lead 的 session 重新啟動時，它從這些檔案、journal 與 GitHub 重建自己的全貌。
 
-## 6. 釐清，以及誰可以回答
+## 9. 權限
 
-當 designer、test writer 或 implementer 發現有事無法從檔案判斷時，它不猜測。它以固定格式在該 story 的 issue 上寫一則釐清
-（問題、它發現了什麼、它看到的選項、每個選項對使用者意味著什麼），然後停止。Conductor 把該 story 標記為等待中。
+每位開發者一個 agent GitHub App，與 sandbox kit 相同，並使用一個縮減過的 token profile：contents 寫入、pull requests 寫入、issues 寫入，針對一個 repo，有效一小時。先前的設計有第二個唯讀 profile；真實執行顯示它幾乎沒有保護作用，而且 lead 需要開 pull request。
 
-Tech lead and PM 接手，若不是自行回答，就是上報：
-
-| 可自行回答 | 上報 director，附選項與建議 |
-|---|---|
-| 答案已經在設計、story 或 decision record 中（它指向該處） | 任何使用者會注意到的事 |
-| 數日內可回復、且不改變使用者所見的選擇：library、參數、測試的設計 | 任何難以回復的事：資料模型、各部分之間的介面、安全、金錢、發給真人的訊息 |
-| | 任何紀錄之間彼此矛盾的事 |
-
-每一個答案都要以 pull request 寫入它所屬的檔案（設計、story 或新的 decision record），讓 director 日後能看到代他做了哪些決定，並且能更改。
-該 pull request merge 之後，story 才繼續進行。
-
-這正是兩個模型可能對同一個錯誤達成共識的地方。上述限度，以及 reviewer 依檔案而非依 tech lead and PM 的推理來判斷，是把這種風險控制住的做法。
-
-## 7. 通知與歸屬
-
-**通知由 conductor 發送。** 當 story 被上報、卡住或可以 merge 時，conductor 向 director 發送訊息（email、Slack，或透過 webhook 的其他管道）。
-它不依賴 agent 記得去做。Director 想問通知的意思時，就去找 tech lead and PM。
-
-**每一項判斷都標明是誰做的。** 所有 agent 都透過同一個 GitHub App 行動，因此 GitHub 把每則留言都顯示為同一個 bot。
-重要的判斷（reviewer 的結論、設計審查、上報）因此由 agent 寫入檔案，再由主機上的程式發布，並加上 agent 無法偽造的標頭：
-角色、模型、story、commit 與執行。其他留言依慣例帶有相同的標頭。若 GitHub 本身必須區分角色（例如要求某項檢查只能來自 reviewer、不能來自其他人），
-該角色就取得自己的 App；在那之前不做。
-
-## 8. 權限
-
-與 sandbox kit 相同，每位開發者一個 agent GitHub App，並針對每次執行縮小其 token：
-
-| 執行 | Token | 網路 | Sandbox |
+| 執行 | GitHub token | 網路 | Sandbox |
 |---|---|---|---|
-| Tech lead and PM | write | base | 長期存在 |
-| Designer、test writer、implementer | write | base，建置時另加 registry | 執行一次 |
-| Design reviewer、reviewer | none | base，執行測試時另加 registry | 執行一次 |
+| Lead | agent token | 基本 | 長期存在，明確結束 |
+| Designer、test writer、implementer | agent token | 基本，建置時加上套件 registry | 一次執行 |
+| Design reviewer、reviewer | 無 | 基本，執行測試時加上套件 registry | 一次執行 |
 
-「Write」可以 push branch 與留言，不能開、審查或 merge pull request：開 pull request 是 conductor 的工作（透過它自己的 App），merge 是 director 的工作。
-不論 token 能做什麼，預設 branch 與 tag 上的 GitHub ruleset 都守住這條界線。
+agent token 可以推送 branch、開啟 pull request 與 issue 並在其中留言。它不能 merge 到預設 branch，也不能動 tag：sandbox kit 的 `main-merge` 與 `tags` ruleset 會拒絕它（已見到：透過 API merge 得到 HTTP 405）。merge 由 director 負責。如果專案日後要求核准的審查，就必須要求由身為人的 code owner 核准，因為 agent token 可以核准。
 
-## 9. 這需要 agent-sandbox-kit 提供什麼
+**歸屬。** 所有 agent 都透過同一個 App 行動，所以 GitHub 把它們顯示為同一個 bot。重要的判斷（裁決、設計審查、升級）帶有一個由 dispatcher 加上、agent 無法偽造的標頭：角色、模型、story、commit 與 run。如果 GitHub 本身必須區分角色（例如只有 reviewer 可以設定的必要檢查），該角色就取得自己的 App；在那之前不這麼做。
 
-| 需求 | 狀態 |
+## 10. 這需要 agent-sandbox-kit 提供什麼
+
+| 需要的 | 狀態 |
 |---|---|
-| 每次執行一個全新的 sandbox，附縮小範圍的 token | 已完成；尚未在真實的 Mac 上看過運作 |
-| 在超過一小時的執行中仍保持有效的 token | 已在 agent-sandbox-kit#1 修正，審查中 |
+| 每次執行一個全新的 sandbox、佔位用的憑證、白名單網路 | 已在 Mac 上實際運作過（sbx v0.54.1） |
+| 在超過一小時的執行中仍然有效的 token | 已見到：70 分鐘後推送成功 |
+| Claude Code 與 Codex 在每個新 sandbox 中免人工登入 | 已見到 |
+| 從 sandbox 使用 Remote Control | 已見到，需開啟 sbx 的 `claude.remoteControl`（`AGENT_REMOTE_CONTROL=1 agentctl setup`） |
+| Mac 上的一個程式，能透過 sbx MCP gateway 從 sandbox 連到，並能啟動另一個 sandbox | 已在實驗中見到（`experiments/mcp-gateway/`） |
+| 一個可以開 pull request 的 token profile | sandbox kit 進行中 |
+| `agentctl run` 把 dispatcher 附加到它啟動的 sandbox（`--static-mcp`） | 待辦 |
 | 沒有 GitHub token 的執行 | 待辦 |
-| 執行結束時，把 sandbox 內寫入的檔案交還給主機 | 待辦 |
-| 以明確方式結束的長期執行，供 tech lead and PM 使用 | 待辦 |
-| Claude Code 的 Remote Control 能在 sandbox 內運作 | Checklist A27，尚未嘗試 |
+| 把一次執行的結果交還給 host（裁決檔案、最後一則訊息） | 待辦 |
+| 為 lead 提供明確結束的長期執行 | 待辦（互動式的 `agentctl run` 已很接近） |
 
-## 10. 從 agent-dev-kit 沿用什麼，改變什麼
+## 11. 有證據才加入
 
-先前的 repository（`januswtlin/agent-dev-kit`，commit `e7a2e61`）已有可運作且經過測試的程式碼，涵蓋交付面的大部分：
-conductor 的排程、核對 test case 與測試結果並檢查測試在變更之前會失敗的 gate，以及風險分級。它不原樣重用：
+| 機制 | 何時加入 |
+|---|---|
+| 同時決定工作順序的確定性 scheduler | lead 反覆派錯，或弄丟狀態 |
+| 把 worker 的問題推送進 lead 的 session（Claude Code channels） | 等待最多一分鐘才讓 lead 看到問題，拖慢了工作 |
+| 同時超過兩個 worker | 模型用量允許，且 director 的審查跟得上 |
+| 每個角色一個獨立的 App | GitHub 本身必須區分某個角色 |
 
-- **設計上移。** 在那裡，每個 story 都有自己的設計 stage。在這裡，一份設計產生多個 story，而設計是 discovery workflow，不是 delivery 的 stage。
-- **Product owner agent 取消。** 需求經由 director 與 tech lead and PM 傳給 designer。
-- **Reviewer 在沒有 token 的情況下執行**，其結論由主機發布。
-- **釐清**成為有固定格式的一等狀態，取代泛用的 `needs-human` label。
+## 12. 需要 director 決定的事
 
-其程式碼會一段一段接收，每段附帶其測試，待 sandbox kit 在真實的 Mac 上運作之後進行。
+1. **在任何設計之前先 merge 需求。** 建議：是；它只有半頁，並能避免在錯誤的事情上進行一輪設計。
+2. **誰核准 story**：隨設計一起（一次核准），還是各自分開。建議：隨設計一起；之後有變動的 story 走它自己的 pull request。
+3. **設計審查幾輪後，不論如何都交給 director。** 建議：三輪。
+4. **限度**：同時的 worker 數、每個 story 與角色的執行次數。建議：二與三。
+5. **路徑**：如第 8 節，或專案自己的（formosan-serow 把 story 放在 `docs/specs/`）。建議：可依專案設定，預設為第 8 節。
 
-## 11. 待 director 決定的事項
+## 13. 不在範圍內
 
-1. **每個專案一個 tech lead and PM session**，而不是每個功能一個。建議：每個專案一個，因為它是 director 唯一的對口，而且它的記憶本來就在檔案裡。
-2. **誰核准 story**：連同設計一起核准（一次核准），或每個 story 各自核准。建議：連同設計；之後有變動的 story 走它自己的 pull request。
-3. **設計審查最多幾輪，之後不論如何都交給 director。** 建議：三輪。
-4. **通知管道**：email、Slack、LINE 或其他。它只決定 webhook。
-5. **設計與 story 的路徑**：依第 5 節，或採用專案自己的（formosan-serow 把 story 放在 `docs/specs/`）。建議：可依專案設定，預設為第 5 節。
-
-## 12. 不在範圍內
-
-- 隔離、token 與 Mac 的衛生：屬於 sandbox kit。
-- 部署與發行：各專案自己的事。
-- 多於一位 director，或團隊共用一個專案。
-- Agent 之間直接對話（訊息匯流排、A2A）：每一次交接都經由檔案與 GitHub，而且每個重要的問題都有 director 在迴圈中。
+- 隔離、token 與 Mac 的衛生：sandbox kit。
+- 部署與發布：各專案自己的事。
+- 超過一位 director，或由團隊共用一個專案。
+- Worker 之間互相交談：每個 worker 只透過 dispatcher 與 lead 交談。
