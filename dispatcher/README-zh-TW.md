@@ -4,7 +4,7 @@
 
 [設計](../docs/design-zh-TW.md)第 5 節的 dispatcher：一個在 Mac 上的 MCP server，替在 sandbox 裡執行的 lead 把工作者啟動在全新的 sandbox 中，強制執行 lead 無法繞過的規則，並轉送問題與答案。程式是 `dispatcher.py`，只用 Python 標準函式庫。`lead-guide.md` 是 lead 在每個 session 開始時讀的說明（透過 `dispatch_guide` 工具）。
 
-狀態：目前只用模擬的 `agentctl` 測試過。它需要 sandbox kit 的 `agentctl run` 選項 `--prompt-file`、`--no-token`、`--mcp` 與 `--json`，這些還沒 merge。尚未完成：從主機發布 reviewer 的判定，並加上 agent 無法偽造的標頭（設計第 9 節）；目前由 lead 用 `dispatch_result` 讀取判定。
+狀態：目前只用模擬的 `agentctl` 測試過。它需要 sandbox kit 的 `agentctl run` 選項 `--prompt-file`、`--no-token`、`--mcp` 與 `--json`，這些還沒 merge。story 或 feature 的 id 必須是專案預設 branch 上的目錄（dispatcher 會 fetch `origin`，並在關閉 hooks 的情況下用 git 查找）。尚未完成：從主機發布 reviewer 的判定，並加上 agent 無法偽造的標頭（設計第 9 節）；目前由 lead 用 `dispatch_result` 讀取判定。
 
 ## 各部分如何組合
 
