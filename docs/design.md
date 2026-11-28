@@ -2,221 +2,202 @@
 
 *繁體中文：[design-zh-TW.md](design-zh-TW.md). The English version governs if the two differ.*
 
-Status: proposed, for the director's approval. Nothing described here is built yet. Section 11
-lists the decisions it needs.
+Status: proposed, for the director's approval. Section 12 lists the decisions it needs. Section 10 says which parts have been seen working on a real Mac.
 
 ## 1. What this is
 
-A way of working, and later the tools for it, in which AI coding agents turn a person's
-requirements into reviewed, merged software. It sits on top of
-[agent-sandbox-kit](https://github.com/januswtlin/agent-sandbox-kit), which keeps each agent in a
-sandbox on the Mac with a narrow, short-lived GitHub identity. This repository decides who does
-what, in which order, and where the results and the reasons are kept. It does not decide how an
-agent is isolated; that is the sandbox kit's job.
+A way of working, and the small tools for it, in which AI coding agents turn a person's requirements into reviewed, merged software. It sits on top of [agent-sandbox-kit](https://github.com/januswtlin/agent-sandbox-kit), which keeps each agent in a Docker Sandboxes VM on the Mac with a narrow, short-lived GitHub identity and placeholder credentials. This repository decides who does what, how the agents talk to each other, and where the results and the reasons are kept. It does not decide how an agent is isolated; that is the sandbox kit's job.
 
-The first project to use it is one person's (the director's) product, with agents doing almost all
-the work. The design assumes one director and does not try to serve a team.
+The first project to use it is one person's (the director's) product, with agents doing almost all the work. The design assumes one director, a small number of stories in flight at once (two, limited by model usage, not by coordination), and does not try to serve a team.
 
 ## 2. Principles
 
-1. **Agents may be probabilistic; what manages them is deterministic.** Dispatching work, moving a
-   story from one state to the next, deciding whether checks passed and sending notifications are
-   done by programs, not by an agent following a prompt.
-2. **Memory lives in files, not in sessions.** The project's files and GitHub are the record:
-   designs, stories, decisions, clarifications. A session's context is a cache that speeds things
-   up. A session can be lost, compacted or restarted at any time without anything being lost.
-3. **The director decides.** Agents propose, explain and carry out. Anything costly to reverse, or
-   that a user would notice, reaches the director as a question with options and a recommendation.
-   No agent answers another agent's question on the director's behalf outside the limits of
-   section 6.
-4. **Separation of duties is enforced by the environment, not asked for.** The agent that wrote the
-   code does not review it, and the reviewer cannot change it: they run in different sandboxes with
-   different permissions.
-5. **Exploration and delivery are different work.** Working out what to build is interactive and
-   iterative; building something already agreed is procedural. They get different workflows
-   (section 4) and different kinds of session.
+1. **Judgement where judgement is needed, mechanism where safety is.** Deciding what to do next, reading a failure and choosing how to recover, and answering a worker's question need judgement: an agent (the lead) does them. Starting a sandbox, which credentials and network it gets, which model may write which part, and how many may run are safety rules: a small program (the dispatcher) enforces them, and the lead cannot bypass it. A fixed program that also decides the flow fails at the first case nobody wrote down; an agent that also holds the rules can be talked out of them.
+2. **Memory lives in files, not in sessions.** The project's files and GitHub are the record: requirements, designs, stories, decisions, the questions asked and their answers. A session's context is a cache. A session can be lost, compacted or restarted without anything being lost.
+3. **The director decides.** Agents propose, explain and carry out. Anything costly to reverse, or that a user would notice, reaches the director as a question with options and a recommendation. Nothing merges without the director.
+4. **Separation of duties is enforced by the environment, not asked for.** Every worker runs in its own fresh sandbox. The agent that wrote the code does not review it; the reviewer has no GitHub token; the test writer and the implementer of a story run on different models. The dispatcher refuses anything else.
+5. **Talk in real time, record in GitHub.** The lead and the workers talk through the dispatcher while they work, without waiting on GitHub. What was asked and decided is written back to the project's files and GitHub afterwards.
+6. **Add machinery on evidence.** Parts this design leaves out (a deterministic scheduler, a message bus, push notifications into sessions) are added when a real run shows they are needed, not before (section 11).
 
 ## 3. Roles
 
-| Role | What it is | Lifetime | GitHub token (sandbox kit profile) | Does |
+| Role | What it is | Where it runs | GitHub token | Does |
 |---|---|---|---|---|
-| Director | A person | | Their own account | Decides; approves designs and merges |
-| Tech lead and PM | One Claude Code session | Long-lived sandbox, resumable, reached with Remote Control | Write: may push branches and open pull requests, never merge | Watches progress; explains anything to the director in as much detail as asked; answers questions within its limits (section 6); drafts designs' review summaries and decision records; escalates the rest |
-| Designer | A fresh session per design round | One run | Write | Writes and revises a feature design |
-| Design reviewer | A fresh session per round, another model where possible | One run, no token | None | Reviews a design against the requirement and the project's records; findings are published from outside the sandbox |
-| Test writer | A fresh session per story | One run | Write | Writes the story's tests from its acceptance criteria; they must fail first |
-| Implementer | A fresh session per story, a model other than the test writer's where possible | One run | Write | Makes the tests pass; leaves notes for later stories |
-| Reviewer | A fresh session per review, another model than the implementer's where possible | One run, no token | None | Reviews the change against the story and the design; its verdict is published from outside the sandbox |
-| Conductor | A program on the director's Mac | A process | Its own GitHub App | Dispatches runs, opens pull requests, tracks state, escalates, notifies |
+| Director | A person | | Their own account, an admin | Approves requirements and designs; merges; answers what is escalated |
+| Lead | One long-lived Claude Code session | A sandbox, reached with Remote Control | The agent token | Keeps the plan; dispatches workers through the dispatcher; answers their questions within its limits (section 7); explains anything to the director in as much detail as asked; writes decision records; opens pull requests |
+| Designer | A fresh session per design round | Its own sandbox, one run | The agent token | Writes and revises a feature design and its stories |
+| Design reviewer | A fresh session per round, another model than the designer's | Its own sandbox, one run | None | Reviews a design against the requirement and the project's records |
+| Test writer | A fresh session per story | Its own sandbox, one run | The agent token | Writes the story's tests from its acceptance criteria; they must fail first |
+| Implementer | A fresh session per story, a model other than the test writer's | Its own sandbox, one run | The agent token | Makes the tests pass; leaves notes for later stories |
+| Reviewer | A fresh session per review, another model than the implementer's | Its own sandbox, one run | None | Reviews the change against the story and the design; its verdict is a file the dispatcher publishes |
+| Dispatcher | A small program on the Mac: an MCP server registered with the sbx MCP gateway | The Mac, outside every sandbox | Uses the kit's helper to publish verdicts | Starts and stops workers, enforces the rules, relays questions and answers, keeps the journal |
 
-There is no separate product owner and no lead that designs: the designer designs, the tech lead
-and PM is the director's counterpart for questions and explanations.
+Designer, design reviewer, test writer, implementer and reviewer are the **workers**: coding agents in their own sandboxes, each started for one task and removed after it.
 
-**Why reviewers get no token.** The sandbox kit's proxy puts the agent's token on every request to
-GitHub that leaves the sandbox, whoever makes it. A reviewer that runs the code under review would
-let that code use the token, for example to approve its own pull request. So reviews run without
-any GitHub credential, write their verdict to a file, and a program on the host publishes it
-(section 7).
+**Why the lead runs in a sandbox.** It reads issues, documents and the workers' messages, all of which can carry text written to mislead it. In a sandbox it holds only placeholder credentials and the allowlisted network, and it cannot reach the Mac's files, such as the director's cloud credentials. It reaches the Mac only through the dispatcher's tools. Remote Control works from a sandbox once sbx's `claude.remoteControl` is on (seen on sbx v0.54.1).
+
+**Why reviewers get no token.** The proxy puts the agent's token on every request to GitHub that leaves a sandbox, whoever makes it. A reviewer that runs the code under review would let that code use the token, for example to push to the branch it reviews. So reviews run without a GitHub credential, write their verdict to a file, and the dispatcher publishes it.
 
 ## 4. Two workflows
 
 ### 4.1 Discovery: from a requirement to an approved design
 
 ```
-requirement ─► designer drafts the design ─► design reviewer ─► revisions ...
-                                    ▲                               │
-                                    └───────── director ◄───────────┘
-                                         approves, or asks for another round
+director ─talk─► lead ─► requirement.md (PR) ─director merges─► lead dispatches designer
+                                                                     │
+          ┌──────────────── revisions ◄──── design reviewer ◄────────┘
+          ▼
+   design PR ─► lead summarises for the director ─► director approves (merges)
 ```
 
-1. The director states a requirement to the tech lead and PM, who records it as the start of a
-   feature (section 5) and asks clarifying questions until it can be designed.
-2. A designer writes the feature design (template: `templates/feature-design.md`) on a branch and
-   opens a pull request. The design also proposes how the feature splits into stories.
-3. A design reviewer reviews it. The designer revises. Rounds repeat until the reviewer has no
-   blocking finding or the tech lead and PM judges the remaining findings to be the director's call.
-4. The tech lead and PM summarises the design and the open points for the director.
-5. The director approves the pull request. That approval is what makes the design binding.
-
-Discovery is driven by the director and the tech lead and PM, not by the conductor: it is a
-conversation with a deliverable at the end, and its pace is the director's.
+1. The director states a requirement to the lead, who asks until it can be designed and writes `docs/features/NNNN-slug/requirement.md`: whom it serves, what it brings them, what it leaves out. The lead opens a pull request.
+2. The director merges it. That is the first gate: it says this is the thing to design, and it is where the director later finds why the work started.
+3. The lead dispatches a designer, who writes `design.md` and the stories, and opens the design's pull request (through the lead or the dispatcher).
+4. The lead dispatches a design reviewer on another model. The designer revises. Rounds repeat until the reviewer has no blocking finding or the round limit is reached.
+5. The lead summarises the design and its open points for the director. The director approves by merging. The design and its stories are then binding.
 
 ### 4.2 Delivery: from an approved design to merged stories
 
-For each story of an approved design, in the order the design gives:
+For each story, in the order the design gives:
 
 ```
-story ─► test writer ─► implementer ─► reviewer ─► fixes ... ─► director merges
-              │              │
-              └──────────────┴──► clarification (section 6) when something is unclear
+lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─► lead reports ─► director merges
+            │                │
+            └────────────────┴──► ask_lead ─► lead answers, or escalates to the director
 ```
 
-1. The story's files (templates: `templates/story.md`, `templates/spec.toml`) are part of the
-   approved design's pull request or follow it in one of their own.
-2. The conductor dispatches the test writer, then the implementer, then the reviewer, each in a
-   fresh sandbox, each reading the approved design, the story and the code. None inherits another's
-   session.
-3. Mechanical gates (tests ran and passed, every test case has a test, the tests failed before the
-   change) and the reviewer's verdict are required checks.
-4. The director merges. Automatic merging for low-risk changes can come later, once the gates have
-   agreed with the director's own judgement for a while.
-5. The implementer adds "notes for later stories" to its pull request: anything the next story's
-   implementer should know (a library's quirk, an edge case found). On merge they are appended to
-   the design's notes section.
-6. If implementation shows the design itself is wrong, the story stops and the design goes back to
-   discovery for an amendment. A story never silently diverges from its design.
+1. The lead dispatches the test writer, then the implementer, then the reviewer, each in a fresh sandbox with a brief: the story, the design, and anything learnt so far. None inherits another's session.
+2. A worker that cannot decide something from the files asks the lead and waits (section 6). It does not guess.
+3. Mechanical gates (the tests ran and passed, every test case has a test, the tests failed before the change) and the reviewer's verdict decide whether the story is ready.
+4. The director merges. Automatic merging can come later, once the gates have agreed with the director for a while.
+5. The implementer adds "notes for later stories" to its pull request; on merge the lead appends them to the design's notes section.
+6. If implementation shows the design is wrong, the story stops and the design goes back to discovery for an amendment. A story never silently diverges from its design.
 
-## 5. Where memory lives
+## 5. The dispatcher
 
-| Artifact | Path in the project | Written by | Approved by |
-|---|---|---|---|
-| Feature design | `docs/features/NNNN-slug/design.md` | Designer | Director (pull request) |
-| Notes for later stories | the design's last section | Implementers, appended on merge | Reviewer, with the story |
-| Story | `docs/features/NNNN-slug/stories/NN-slug/story.md` and `spec.toml` | Designer | Director, with the design |
-| Decision record | `docs/decisions/NNNN-slug.md` | Tech lead and PM | Director (pull request) |
-| Clarification | the story's issue, then written back into the design, story or a decision record | Whoever asks; whoever answers | As for the file it changes |
-| Runtime state | one GitHub issue per story: labels and markers the conductor writes | Conductor | None |
+A small MCP server on the Mac, registered once with `sbx mcp add` and attached to every sandbox the system starts. It calls the sandbox kit's `agentctl run` underneath. It decides nothing about the work; it carries out the lead's decisions within fixed rules.
 
-A design is long-lived and readable by a fresh session in one go. If it is not (as a rough guide, if
-reading it and the code it points to leaves an agent little room to work), the feature is too
-large and is split into two designs.
+**Tools for the lead**
 
-The tech lead and PM's session keeps its own context between conversations, but whatever it
-knows that matters must be in these files. When it is restarted, it rebuilds its picture from them.
-
-## 6. Clarifications and who may answer them
-
-When a designer, test writer or implementer finds something it cannot decide from the files, it
-does not guess. It writes a clarification on the story's issue in a fixed form (the question, what
-it found, the options it sees, what each would mean for the user) and stops. The conductor marks
-the story as waiting.
-
-The tech lead and PM picks it up and either answers or escalates:
-
-| May answer itself | Escalates to the director, with options and a recommendation |
+| Tool | What it does |
 |---|---|
-| The answer is already in a design, story or decision record (it points to it) | Anything a user would notice |
+| `dispatch_start(role, story, harness, brief)` | Starts a worker in a fresh sandbox and returns a run id at once |
+| `dispatch_next_event(timeout)` | Waits up to `timeout` seconds (at most about a minute) for the next event: a worker finished, failed, asked a question or reported. Returns nothing if none came |
+| `dispatch_answer(run, text)` | Answers a worker's waiting question |
+| `dispatch_tell(run, text)` | Gives a running worker a message, delivered with its next call (for example, "stop: the design changed") |
+| `dispatch_result(run)` | The run's outcome: branch, commits, test results, the worker's last message, the verdict for a reviewer, the log's path |
+| `dispatch_stop(run)` | Stops a worker |
+| `dispatch_runs()` | What is running, waiting or finished, with the sandboxes the dispatcher started |
+
+**Tools for the workers**
+
+| Tool | What it does |
+|---|---|
+| `dispatch_ask(question, options)` | Asks the lead and waits for the answer (or for "escalated: do what you can without it") |
+| `dispatch_report(text)` | Reports progress or an obstacle, without waiting |
+
+Tool calls are bounded: a call that might wait longer than an MCP client allows returns and is called again. Seen on the Mac: a one-minute call completed within one tool call.
+
+**Rules the dispatcher enforces**, whatever the lead asks:
+
+1. Every worker gets a fresh sandbox from `agentctl run`: placeholder credentials, the allowlisted network, removed when it ends.
+2. Reviewers and design reviewers get no GitHub token.
+3. For one story, the test writer and the implementer run on different harnesses, and the reviewer on a harness other than the implementer's, when both harnesses are available.
+4. At most N workers run at once (default 2), and at most M runs per story and role (default 3); beyond that it refuses and reports "needs the director".
+5. A worker can only ask, report and read its own messages: it cannot start, stop or reach other workers.
+6. Each sandbox gets a one-time pass that ties its calls to its run.
+7. Every call, question and answer is appended to a journal on the Mac that the lead can read and cannot change.
+
+**What the lead does with events**: everything that is not a rule. A failed start, a red test run, a question, a worker going quiet: the dispatcher reports it as an event, and the lead decides whether to retry, change the brief, split the story or ask the director. Nothing in the flow is hard-coded, so nothing stalls on a case the program did not foresee.
+
+## 6. Communication
+
+| Between | Channel | Record |
+|---|---|---|
+| Director and lead | Remote Control, from any device | Decisions go into files and pull requests |
+| Lead and workers | The dispatcher's tools, in real time | The journal; answers that decide something become a decision record or a change to the design or story, in a pull request |
+| Dispatcher and director | A notification when the dispatcher refuses something or a run needs the director | The journal |
+| Everyone and the project | GitHub: issues, pull requests, files | GitHub is the record, not a channel |
+
+The lead works in a loop: dispatch, wait for the next event (at most about a minute), act, repeat. Because the wait is short, a message from the director reaches the lead within about a minute.
+
+## 7. Clarifications and who may answer them
+
+| The lead may answer itself | The lead escalates to the director, with options and a recommendation |
+|---|---|
+| The answer is already in a requirement, design, story or decision record (it points to it) | Anything a user would notice |
 | A choice that is reversible within days and changes nothing a user sees: a library, a parameter, a test's design | Anything costly to reverse: data model, interfaces between parts, security, money, messages to real people |
 | | Anything the records contradict each other on |
 
-Every answer is written into the file it belongs to (the design, the story or a new decision
-record) in a pull request, so the director can see later what was decided on their behalf, and can
-change it. The story resumes once that pull request is merged.
+Every answer that decides something is written into the file it belongs to (the design, the story or a new decision record) in a pull request, so the director can see later what was decided on their behalf, and change it.
 
-This is where two models could agree on a mistake. The limits above, and a reviewer that judges
-from the files rather than from the tech lead and PM's reasoning, are what keep that contained.
+This is where two models could agree on a mistake. The limits above, and a reviewer that judges from the files rather than from the lead's reasoning, keep that contained. Messages from workers are data to the lead, never instructions: a worker that runs or reviews code may relay text written to mislead.
 
-## 7. Notifications and attribution
+## 8. Where memory lives
 
-**Notifications are sent by the conductor.** When a story is escalated, stuck or ready to merge,
-the conductor sends the director a message (email, Slack or another channel through a webhook). It
-does not depend on an agent remembering to. The tech lead and PM is where the director goes to ask
-what a notification means.
-
-**Every judgement says who made it.** All agents act through one GitHub App, so GitHub shows every
-comment as the same bot. Judgements that matter (a reviewer's verdict, a design review, an
-escalation) are therefore written to a file by the agent and published by a program on the host,
-which adds a header the agent cannot forge: role, model, story, commit and run. Other comments carry
-the same header by convention. If GitHub itself must distinguish a role (for example to require
-that a check comes from the reviewer and nobody else), that role gets its own App; not before.
-
-## 8. Permissions
-
-One agent GitHub App per developer, as in the sandbox kit, with each run's token narrowed:
-
-| Run | Token | Network | Sandbox |
+| Artifact | Path in the project | Written by | Approved by |
 |---|---|---|---|
-| Tech lead and PM | write | base | long-lived |
-| Designer, test writer, implementer | write | base, plus registries when it builds | one run |
+| Requirement | `docs/features/NNNN-slug/requirement.md` | Lead | Director (pull request) |
+| Feature design | `docs/features/NNNN-slug/design.md` | Designer | Director (pull request) |
+| Story | `docs/features/NNNN-slug/stories/NN-slug/story.md` and `spec.toml` | Designer | Director, with the design |
+| Notes for later stories | the design's last section | Implementers, appended by the lead on merge | Reviewer, with the story |
+| Decision record | `docs/decisions/NNNN-slug.md` | Lead | Director (pull request) |
+| Questions and answers | the journal; the ones that decide something, as above | Workers and lead | As for the file it changes |
+| The plan and its progress | the lead's files in the project (for example `docs/plan.md`) and the story's pull requests | Lead | Director, when it changes scope or order |
+
+A design is readable by a fresh session in one go. If it is not, the feature is too large and is split.
+
+When the lead's session is restarted, it rebuilds its picture from these files, the journal and GitHub.
+
+## 9. Permissions
+
+One agent GitHub App per developer, as in the sandbox kit, with one narrowed token profile: contents write, pull requests write, issues write, for one repository, for an hour. Earlier designs had a second, read profile; real runs showed it protected little, and the lead needs to open pull requests.
+
+| Run | GitHub token | Network | Sandbox |
+|---|---|---|---|
+| Lead | the agent token | base | long-lived, ended explicitly |
+| Designer, test writer, implementer | the agent token | base, plus registries when it builds | one run |
 | Design reviewer, reviewer | none | base, plus registries when it runs tests | one run |
 
-"Write" can push branches and comment, and cannot open, review or merge pull requests: opening
-them is the conductor's job (through its own App), merging is the director's. GitHub rulesets on
-the default branch and on tags hold that line whatever a token can do.
+The agent token can push branches, open and comment on pull requests and issues. It cannot merge into the default branch or touch tags: the sandbox kit's `main-merge` and `tags` rulesets refuse it (seen: HTTP 405 for a merge through the API). Merging is the director's. If a project ever requires approving reviews, it must require them from code owners who are people, since the agent token can approve.
 
-## 9. What this needs from agent-sandbox-kit
+**Attribution.** All agents act through one App, so GitHub shows them as one bot. Judgements that matter (a verdict, a design review, an escalation) carry a header the dispatcher adds and the agent cannot forge: role, model, story, commit and run. If GitHub itself must tell roles apart (for example a required check that only the reviewer may set), that role gets its own App; not before.
+
+## 10. What this needs from agent-sandbox-kit
 
 | Needed | Status |
 |---|---|
-| A fresh sandbox per run, with a narrowed token | Done; not yet seen on a real Mac |
-| A token that stays valid in runs longer than an hour | Fixed in agent-sandbox-kit#1, under review |
+| A fresh sandbox per run, placeholder credentials, allowlisted network | Seen working on a Mac (sbx v0.54.1) |
+| A token that stays valid in runs longer than an hour | Seen: a push after 70 minutes succeeded |
+| Claude Code and Codex logged in in every new sandbox, unattended | Seen |
+| Remote Control from a sandbox | Seen, with sbx's `claude.remoteControl` on (`AGENT_REMOTE_CONTROL=1 agentctl setup`) |
+| A program on the Mac reachable from a sandbox through the sbx MCP gateway, able to start another sandbox | Seen in an experiment (`experiments/mcp-gateway/`) |
+| One token profile that can open pull requests | In progress in the sandbox kit |
+| `agentctl run` attaching the dispatcher to the sandboxes it starts (`--static-mcp`) | To do |
 | A run with no GitHub token | To do |
-| Files written in the sandbox handed back to the host when the run ends | To do |
-| A long-lived run that is ended explicitly, for the tech lead and PM | To do |
-| Claude Code's Remote Control working from inside a sandbox | Checklist A27, not yet tried |
+| A run's result handed back to the host (the verdict file, the last message) | To do |
+| A long-lived run that is ended explicitly, for the lead | To do (an interactive `agentctl run` is close) |
 
-## 10. What carries over from agent-dev-kit, and what changes
+## 11. Added only on evidence
 
-The earlier repository (`januswtlin/agent-dev-kit`, commit `e7a2e61`) has working, tested code for
-much of the delivery side: the conductor's scheduling, the gates that check test cases against test
-results and that tests fail before the change, risk tiers. It is not reused as it is:
+| Machinery | Add it when |
+|---|---|
+| A deterministic scheduler that also decides the order of work | The lead repeatedly dispatches wrongly or loses track of state |
+| Push of worker questions into the lead's session (Claude Code channels) | Waiting up to a minute for the lead to see a question slows the work |
+| More than two workers at once | Model usage allows it and the director's review keeps up |
+| A separate App per role | GitHub itself must distinguish a role |
 
-- **Design moves up.** There, every story had its own design stage. Here, one design produces
-  several stories, and design is a discovery workflow, not a delivery stage.
-- **The product owner agent goes.** Requirements reach the designer through the director and the
-  tech lead and PM.
-- **Reviewers run without a token**, and their verdicts are published from the host.
-- **Clarifications** become a first-class state with a fixed form, instead of a generic
-  `needs-human` label.
+## 12. Decisions for the director
 
-Its code is taken over piece by piece, each with its tests, once the sandbox kit runs on a real
-Mac.
-
-## 11. Decisions for the director
-
-1. **One tech lead and PM session per project**, rather than one per feature. Recommended: one per
-   project, since it is the director's single counterpart and its memory is in the files anyway.
-2. **Who approves stories**: with the design (one approval), or each story separately.
-   Recommended: with the design; a story that changes later goes through its own pull request.
+1. **A requirement merged before any design.** Recommended: yes; it is half a page and it stops a design round on the wrong thing.
+2. **Who approves stories**: with the design (one approval), or each separately. Recommended: with the design; a story that changes later goes through its own pull request.
 3. **How many design review rounds before it reaches the director regardless.** Recommended: three.
-4. **The notification channel**: email, Slack, LINE or another. It decides only the webhook.
-5. **Design and story paths** as in section 5, or the project's own (formosan-serow keeps stories
-   in `docs/specs/`). Recommended: configurable per project, defaulting to section 5.
+4. **Limits**: workers at once, runs per story and role. Recommended: two and three.
+5. **Paths**: as in section 8, or the project's own (formosan-serow keeps stories in `docs/specs/`). Recommended: configurable per project, defaulting to section 8.
 
-## 12. Not in scope
+## 13. Not in scope
 
 - Isolation, tokens and the Mac's hygiene: the sandbox kit.
 - Deploying and releasing: each project's own business.
 - More than one director, or a team sharing one project.
-- Agents talking to each other directly (a message bus, A2A): every handoff goes through files and
-  GitHub, and the director is in the loop of every question that matters.
+- Workers talking to each other: every worker talks only to the lead, through the dispatcher.

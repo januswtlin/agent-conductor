@@ -10,7 +10,7 @@ Status: draft | in review | approved (date, pull request)
 
 ## Requirement
 
-The director's own words, and who the feature serves and what it brings them.
+See [requirement.md](requirement.md), approved by the director before this design began. Restate here only what the design depends on.
 
 ## Decisions
 
