@@ -1,0 +1,52 @@
+# The dispatcher
+
+*繁體中文：[README-zh-TW.md](README-zh-TW.md). The English version governs if the two differ.*
+
+The dispatcher of [the design](../docs/design.md), section 5: an MCP server on the Mac that starts workers in fresh sandboxes for a lead running in a sandbox, enforces the rules the lead cannot bypass, and relays questions and answers. `dispatcher.py`, Python standard library only. `lead-guide.md` is what the lead reads at the start of a session (the `dispatch_guide` tool).
+
+Status: tested against a fake `agentctl` only. It needs the sandbox kit's `agentctl run` options `--prompt-file`, `--no-token`, `--mcp` and `--json`, which are not merged yet. Not yet done: publishing a reviewer's verdict from the host with a header the agent cannot forge (design section 9); for now the lead reads the verdict with `dispatch_result`.
+
+## How it fits together
+
+- It is registered twice with the sbx MCP gateway: `conductor-lead` (the lead's tools) is attached only to the lead's sandbox, `conductor-worker` (asking and reporting) to every worker's sandbox.
+- Its state is files under `~/.local/state/agent-conductor/<project hash>/`, changed under a lock: runs, questions and answers, messages from the lead, the event queue, the prompts, and an append-only `journal.jsonl` of every call and refusal.
+- Each worker is run by a detached runner process that calls `agentctl run HARNESS --prompt-file … --json --mcp conductor-worker [--no-token]` in the project and records the result, so a worker outlives the server that started it.
+- It runs on the Mac with your permissions, outside every sandbox. Everything a lead or a worker sends is data: it is stored and shown, and reaches a command line only as the contents of the prompt file.
+
+## Setup on the Mac
+
+Replace `REPO` with the project's clone and `CONDUCTOR` with this repository's clone. First, the sandbox kit with Remote Control on:
+
+```bash
+AGENT_REMOTE_CONTROL=1 agentctl setup
+```
+
+Register the two servers:
+
+```bash
+sbx mcp add conductor-lead --command /usr/bin/python3 --args "-I,CONDUCTOR/dispatcher/dispatcher.py,--role,lead,--project,REPO"
+```
+
+```bash
+sbx mcp add conductor-worker --command /usr/bin/python3 --args "-I,CONDUCTOR/dispatcher/dispatcher.py,--role,worker,--project,REPO"
+```
+
+Start the lead in tmux, so it outlives the terminal:
+
+```bash
+tmux new -d -s lead "cd REPO && agentctl run --agent --mcp conductor-lead --label lead"
+```
+
+```bash
+tmux attach -t lead
+```
+
+In the lead's Claude Code, run `/remote-control`, and ask it to read its guide with the `dispatch_guide` tool. Detach with Ctrl-B then D; from then on, talk to it from your phone.
+
+Options for the servers (add them to `--args`): `--harnesses claude,codex` (default both; with one, the separation rule cannot apply), `--max-workers 2`, `--max-runs 3`.
+
+## Tests
+
+```bash
+make test
+```
