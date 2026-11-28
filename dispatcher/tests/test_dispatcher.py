@@ -114,6 +114,11 @@ class RuleTests(Base):
             with self.subTest(story=story):
                 self.assertEqual(d.git_story_exists(self.project, story, mirror, url=str(upstream)), found)
         self.assertTrue((mirror / "HEAD").exists())
+        # A half-made mirror left by an interrupted clone is replaced, not trusted.
+        broken = self.tmp / "broken.git"
+        (broken / "objects").mkdir(parents=True)
+        self.assertTrue(d.git_story_exists(self.project, "0441-login", broken, url=str(upstream)))
+        self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.endswith(".tmp")], [])
 
     def test_only_a_plain_github_origin_is_used(self):
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)

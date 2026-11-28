@@ -267,8 +267,20 @@ def git_story_exists(project: Path, story: str, mirror: Path, url: str | None = 
     clone, whose configuration a sandbox might have shaped."""
     url = url or origin_url(project)
     if not (mirror / "HEAD").exists():
-        subprocess.run(SAFE_GIT + ["clone", "--mirror", "--quiet", "--", url, str(mirror)],
-                       capture_output=True, timeout=120)
+        # Clone beside it and move it into place, so a clone cut short (or two at once)
+        # never leaves a half-made mirror that every later lookup would trip on.
+        tmp = mirror.with_name(f"{mirror.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            subprocess.run(SAFE_GIT + ["clone", "--mirror", "--quiet", "--", url, str(tmp)],
+                           capture_output=True, timeout=120)
+            if (tmp / "HEAD").exists() and not (mirror / "HEAD").exists():
+                shutil.rmtree(mirror, ignore_errors=True)
+                os.replace(tmp, mirror)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
     else:
         subprocess.run(SAFE_GIT + ["-C", str(mirror), "fetch", "--quiet", "--prune", "origin"],
                        capture_output=True, timeout=30)
@@ -775,7 +787,7 @@ def serve(dispatcher: Dispatcher, role: str, stdin=sys.stdin, stdout=sys.stdout)
             continue
         thread = threading.Thread(target=answer, args=(request,), daemon=True)
         thread.start()
-        threads.append(thread)
+        threads = [t for t in threads if t.is_alive()] + [thread]
     for thread in threads:
         thread.join(dispatcher.wait_cap + 5)
     return 0
