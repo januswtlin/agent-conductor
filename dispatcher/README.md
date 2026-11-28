@@ -4,7 +4,7 @@
 
 The dispatcher of [the design](../docs/design.md), section 5: an MCP server on the Mac that starts workers in fresh sandboxes for a lead running in a sandbox, enforces the rules the lead cannot bypass, and relays questions and answers. `dispatcher.py`, Python standard library only. `lead-guide.md` is what the lead reads at the start of a session (the `dispatch_guide` tool).
 
-Status: tested against a fake `agentctl` only. It needs the sandbox kit's `agentctl run` options `--prompt-file`, `--no-token`, `--mcp` and `--json`, which are not merged yet. A story or feature id must be a directory on the project's default branch (the dispatcher fetches `origin` and looks with git, hooks off). Not yet done: publishing a reviewer's verdict from the host with a header the agent cannot forge (design section 9); for now the lead reads the verdict with `dispatch_result`.
+Status: tested against a fake `agentctl` only. It needs the sandbox kit's `agentctl run` options `--prompt-file`, `--no-token`, `--mcp` and `--json`, which are not merged yet. A story or feature id must be a directory on the project's default branch. The dispatcher looks in a bare mirror of the GitHub origin that it keeps in its state directory, never in the project's own clone; the first lookup clones it and can take a minute. Not yet done: publishing a reviewer's verdict from the host with a header the agent cannot forge (design section 9); for now the lead reads the verdict with `dispatch_result`.
 
 ## How it fits together
 

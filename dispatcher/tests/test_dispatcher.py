@@ -98,20 +98,34 @@ class RuleTests(Base):
             disp.start("designer", "0001-bookingx", "claude", "x")
         self.assertIn("no directory for story", str(caught.exception))
 
-    def test_story_directories_are_found_in_git(self):
-        repo = self.project
+    def test_story_directories_are_found_in_a_mirror_the_dispatcher_owns(self):
+        upstream = self.tmp / "upstream"
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                    GIT_COMMITTER_EMAIL="t@t")
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "init", "-q", str(upstream)], check=True)
         for path in ("docs/features/0001-booking/stories/01-sign-in", "docs/specs/0441-login"):
-            (repo / path).mkdir(parents=True)
-            (repo / path / "story.md").write_text("x\n")
-        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
-        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "x"], check=True, env=env)
+            (upstream / path).mkdir(parents=True)
+            (upstream / path / "story.md").write_text("x\n")
+        subprocess.run(["git", "-C", str(upstream), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(upstream), "commit", "-q", "-m", "x"], check=True, env=env)
+        mirror = self.tmp / "mirror.git"
         for story, found in (("0001-booking", True), ("01-sign-in", True), ("0441-login", True),
                              ("sign-in", False), ("stories", False)):
             with self.subTest(story=story):
-                self.assertEqual(d.git_story_exists(repo, story), found)
+                self.assertEqual(d.git_story_exists(self.project, story, mirror, url=str(upstream)), found)
+        self.assertTrue((mirror / "HEAD").exists())
+
+    def test_only_a_plain_github_origin_is_used(self):
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        for url, ok in (("https://github.com/o/r.git", True), ("git@github.com:o/r", True),
+                        ("https://evil.example/o/r", False), ("--upload-pack=x", False), ("/local/path", False)):
+            with self.subTest(url=url):
+                subprocess.run(["git", "-C", str(self.project), "config", "remote.origin.url", url], check=True)
+                if ok:
+                    self.assertEqual(d.origin_url(self.project), "https://github.com/o/r.git")
+                else:
+                    with self.assertRaises(d.ToolError):
+                        d.origin_url(self.project)
 
     def test_separation_holds_whichever_role_starts_first(self):
         self.disp.max_workers = 9
@@ -191,6 +205,26 @@ class RuleTests(Base):
         self.disp.list_runs()
         self.assertEqual(self.state.get_run(run)["status"], "failed")
 
+    def test_starting_a_worker_while_a_dead_runner_awaits_reaping_does_not_hang(self):
+        dead = self.disp.start("designer", "f1", "claude", "x")["run"]
+        data = self.state.get_run(dead)
+        data["runner_up"] = True
+        self.state.put_run(data)
+        done = []
+        thread = threading.Thread(target=lambda: done.append(self.disp.start("designer", "f2", "claude", "x")),
+                                  daemon=True)
+        thread.start()
+        thread.join(5)
+        self.assertTrue(done, "start hung")
+        self.assertEqual(self.state.get_run(dead)["status"], "failed")
+
+    def test_a_runner_does_not_start_a_worker_that_was_stopped_meanwhile(self):
+        run = self.disp.start("designer", "f1", "claude", "x")["run"]
+        self.disp.stop(run)
+        self.assertEqual(self.disp.run_worker(run), 0)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.state.get_run(run)["status"], "stopped")
+
     def test_a_runner_still_starting_is_not_reaped(self):
         run = self.disp.start("designer", "f1", "claude", "x")["run"]
         self.disp.list_runs()
@@ -243,6 +277,17 @@ class McpTests(Base):
         stdout = io.StringIO()
         d.serve(disp, "lead", stdin, stdout)
         self.assertEqual([json.loads(l)["id"] for l in stdout.getvalue().splitlines()], [2, 1])
+
+    def test_too_many_calls_at_once_are_turned_away(self):
+        disp = self.make(spawn=self.idle_spawn)
+        disp.wait_cap, disp.max_requests = 2, 1
+        stdin = io.StringIO('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dispatch_next_event",'
+                            '"arguments":{"timeout":2}}}\n{"jsonrpc":"2.0","id":2,"method":"ping"}\n')
+        stdout = io.StringIO()
+        d.serve(disp, "lead", stdin, stdout)
+        replies = {json.loads(l)["id"]: json.loads(l) for l in stdout.getvalue().splitlines()}
+        self.assertIn("busy", replies[2]["error"]["message"])
+        self.assertIn("result", replies[1])
 
     def test_the_lead_can_read_its_guide_and_the_journal(self):
         reply = self.rpc("lead", "tools/call", {"name": "dispatch_guide", "arguments": {}})

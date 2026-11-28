@@ -243,19 +243,41 @@ def kit_logs_root() -> Path:
     return (base / "agent-sandbox-kit" / "logs").resolve()
 
 
-def git_story_exists(project: Path, story: str) -> bool:
+ORIGIN_RE = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                       r"([A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?")
+# Host git with nothing from a repository's configuration that could run a command.
+SAFE_GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false",
+            "-c", "protocol.file.allow=user"]
+
+
+def origin_url(project: Path) -> str:
+    """The project's GitHub origin as an https URL, or refuse. The URL is read as data
+    from the project's configuration; nothing else of that configuration is used."""
+    got = subprocess.run(["git", "config", "--file", str(project / ".git" / "config"), "--get", "remote.origin.url"],
+                         capture_output=True, text=True, errors="replace", timeout=10)
+    match = ORIGIN_RE.fullmatch(got.stdout.strip())
+    if not match:
+        raise ToolError("the project's origin is not a plain GitHub URL")
+    return f"https://github.com/{match.group(1)}.git"
+
+
+def git_story_exists(project: Path, story: str, mirror: Path, url: str | None = None) -> bool:
     """Whether the story's directory exists on the project's default branch, as GitHub
-    has it. Host git, hardened: nothing in the repository's configuration may run."""
-    git = ["git", "-C", str(project), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-           "-c", "core.untrackedCache=false"]
-    subprocess.run(git + ["fetch", "-q", "origin"], capture_output=True, timeout=60)
-    for ref in ("origin/HEAD", "origin/main", "origin/master", "HEAD"):
-        listing = subprocess.run(git + ["ls-tree", "-r", "-t", "--name-only", ref, "--", "docs"],
-                                 capture_output=True, text=True, errors="replace", timeout=60)
-        if listing.returncode == 0:
-            dirs = listing.stdout.splitlines()
-            return any(fnmatch.fnmatchcase(d, pattern.format(id=story)) for d in dirs for pattern in STORY_DIRS)
-    return False
+    has it. Looked up in a bare mirror the dispatcher owns, never in the project's own
+    clone, whose configuration a sandbox might have shaped."""
+    url = url or origin_url(project)
+    if not (mirror / "HEAD").exists():
+        subprocess.run(SAFE_GIT + ["clone", "--mirror", "--quiet", "--", url, str(mirror)],
+                       capture_output=True, timeout=120)
+    else:
+        subprocess.run(SAFE_GIT + ["-C", str(mirror), "fetch", "--quiet", "--prune", "origin"],
+                       capture_output=True, timeout=30)
+    listing = subprocess.run(SAFE_GIT + ["-C", str(mirror), "ls-tree", "-r", "-t", "--name-only", "HEAD", "--", "docs"],
+                             capture_output=True, text=True, errors="replace", timeout=30)
+    if listing.returncode != 0:
+        return False
+    dirs = listing.stdout.splitlines()
+    return any(fnmatch.fnmatchcase(d, pattern.format(id=story)) for d in dirs for pattern in STORY_DIRS)
 
 
 # ---------------------------------------------------------------------------
@@ -267,9 +289,11 @@ class Dispatcher:
         self.state, self.project, self.agentctl = state, project, agentctl
         self.harnesses, self.max_workers, self.max_runs = tuple(harnesses), max_workers, max_runs
         self.spawn = spawn or self._spawn_runner
-        self.story_exists = story_exists or (lambda story: git_story_exists(self.project, story))
+        self.story_exists = story_exists or (
+            lambda story: git_story_exists(self.project, story, self.state.root / "mirror.git"))
         self.wait_cap = WAIT_CAP
         self.stop_grace = STOP_GRACE
+        self.max_requests = 16              # requests served at once, per server process
 
     def _check_start(self, role: str, story: str, harness: str) -> None:
         if role not in ROLES:
@@ -278,7 +302,6 @@ class Dispatcher:
             raise ToolError("story must be a short id: lowercase letters, digits and hyphens")
         if harness not in self.harnesses:
             raise ToolError(f"harness must be one of {', '.join(self.harnesses)}")
-        self._reap()
         runs = self.state.runs()
         busy = [r for r in runs if r["status"] in BUSY]
         if len(busy) >= self.max_workers:
@@ -305,6 +328,7 @@ class Dispatcher:
             raise ToolError("a brief is required")
         if len(brief) > MAX_BRIEF:
             raise ToolError(f"the brief is over {MAX_BRIEF} characters; point to files instead")
+        self._reap()                        # before the lock: reaping takes it
         if STORY_RE.fullmatch(story) and not self.story_exists(story):
             raise ToolError(f"no directory for story {story!r} on the default branch "
                             f"(looked for {', '.join(p.format(id=story) for p in STORY_DIRS)})")
@@ -380,8 +404,14 @@ class Dispatcher:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         with self.state.lock():
             data = self.state.get_run(run)
-            data["runner_up"], data["pid"] = True, os.getpid()
-            self.state.put_run(data)
+            go = data["status"] in ACTIVE
+            if go:
+                data["runner_up"], data["pid"] = True, os.getpid()
+                self.state.put_run(data)
+        if not go:                          # stopped, or reaped, before the runner got going
+            self._finish(run, "stopped" if data["status"] == "stopping" else data["status"],
+                         {"exit": None, "note": "the worker was not started"})
+            return 0
         cmd = self.command(data)
         env = dict(os.environ, PATH=os.pathsep.join([os.environ.get("PATH", ""), "/opt/homebrew/bin",
                                                      "/usr/local/bin", str(Path.home() / ".local/bin"),
@@ -715,14 +745,21 @@ def handle(dispatcher: Dispatcher, role: str, request) -> dict | None:
 def serve(dispatcher: Dispatcher, role: str, stdin=sys.stdin, stdout=sys.stdout) -> int:
     """One thread per request, so a call that waits never holds up another."""
     out_lock = threading.Lock()
+    slots = threading.BoundedSemaphore(max(1, dispatcher.max_requests))
     threads = []
 
     def answer(request):
-        try:
-            response = handle(dispatcher, role, request)
-        except Exception as exc:  # last resort; handle() already catches tool errors
+        if not slots.acquire(blocking=False):
             response = {"jsonrpc": "2.0", "id": request.get("id") if isinstance(request, dict) else None,
-                        "error": {"code": -32603, "message": type(exc).__name__}}
+                        "error": {"code": -32000, "message": "busy: too many calls at once"}}
+        else:
+            try:
+                response = handle(dispatcher, role, request)
+            except Exception as exc:  # last resort; handle() already catches tool errors
+                response = {"jsonrpc": "2.0", "id": request.get("id") if isinstance(request, dict) else None,
+                            "error": {"code": -32603, "message": type(exc).__name__}}
+            finally:
+                slots.release()
         if response is not None:
             with out_lock:
                 stdout.write(json.dumps(response) + "\n")
