@@ -6,8 +6,8 @@ Instructions for an agent maintaining this repository. `CLAUDE.md` imports this 
 
 Orchestration for AI coding agents on top of agent-sandbox-kit: who does what, in which order, and
 where designs, stories and decisions are kept. `docs/design.md` is the design; it is proposed and
-not yet approved. `templates/` holds the files a project copies for features, stories, decisions and
-clarifications. Isolation, tokens and the Mac's hygiene belong to agent-sandbox-kit, not here.
+not yet approved. `templates/` holds the files a project copies for its roadmap, sprints, stories, feature designs,
+decisions and questions. Isolation, tokens and the Mac's hygiene belong to agent-sandbox-kit, not here.
 
 ## Rules
 

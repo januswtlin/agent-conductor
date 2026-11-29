@@ -197,7 +197,7 @@ lead 的 session 重新啟動時，它從這些檔案（先讀 plan）、journal
 | Design reviewer | 無 | 基本 | 一次執行 |
 | Reviewer | 無 | 基本，加上套件 registry | 一次執行 |
 
-**套件 registry。** 會建置與執行測試的角色（預設為 test writer、implementer 與 reviewer）取得 sandbox kit 的 `agentctl run --build-network`；它只為該 sandbox 開放 kit 的 `sandbox/allowlist-build.txt` 中的 host：npm、PyPI、Go module proxy 與其 checksum 資料庫，以及 crates.io。Designer 與 design reviewer 只讀寫文件，維持基本網路。這由 dispatcher 依角色決定，而不是由 lead 決定：網路是安全規則（原則 1）。專案以 dispatcher 的 `--build-network-roles` 選項改變哪些角色取得它（`none` 對所有角色關閉），並在 kit 的清單中刪去自己用不到的 registry。這個選項只給網路存取：它不安裝任何工具鏈。如果專案的測試需要 harness 的 sandbox image 裡沒有的 runtime（例如 Node），仍然無法執行（第 10 節）。
+**套件 registry。** 會建置與執行測試的角色（預設為 test writer、implementer 與 reviewer）取得 sandbox kit 的 `agentctl run --build-network`；它只為該 sandbox 開放 kit 的 `sandbox/allowlist-build.txt` 中的 host：npm、PyPI、Go module proxy 與其 checksum 資料庫，以及 crates.io。Designer 與 design reviewer 只讀寫文件，維持基本網路。這由 dispatcher 依角色決定，而不是由 lead 決定：網路是安全規則（原則 1）。專案以 dispatcher 的 `--build-network-roles` 選項改變哪些角色取得它（`none` 對所有角色關閉），並在 kit 的清單中刪去自己用不到的 registry。這個選項只給網路存取：它不安裝任何工具鏈。harness 的 sandbox image 裡沒有的 runtime（例如 Node），由 worker 依 lead 的 brief，從每個 sandbox 本來就連得到的 apt repo 安裝；每個 sandbox 都是全新的，所以每個要執行測試的角色的 brief 都要寫明這一步，而不只是 test writer 的（第 10 節）。這不會讓 sandbox 多連到任何 host。
 
 代價。每個 registry 都多了一個 sandbox 可以送出資料的 host；registry 只有在持有 sandbox 所沒有的憑證時才接受上傳，但請求的路徑與標頭仍然會送到第三方。更嚴重的是，worker 現在可以抓取並執行沒有人審查過的程式碼：套件與其安裝腳本。在 test writer 與 implementer 的 sandbox 中，這些程式碼執行的地方，proxy 會把 agent token 加到每一個送往 GitHub 的請求上，所以惡意套件可能推送到 branch、留言、開啟或 merge pull request；每一次這樣的 merge 仍然可以 revert（見下）。在沒有 token 的 reviewer sandbox 中，它只能把資料送出去。限制它的是：新的相依套件會出現在 reviewer 讀的 diff 中的 manifest 與 lockfile；安裝時使用 lockfile（`npm ci` 之類）；而 sandbox 只持有佔位用的憑證與 repo，而 repo 本來就在 GitHub 上。
 
@@ -225,7 +225,7 @@ agent token 可以推送 branch、開啟 pull request、在其中留言並 merge
 | 把一次執行的結果交還給 host（裁決檔案、最後一則訊息） | 已見到：reviewer 的 `verdict.json` 送到了 lead |
 | 為 lead 提供明確結束的長期執行 | 已見到：在一直開著的終端機視窗中執行互動式的 `agentctl run` |
 | 單次執行可用的套件 registry（`agentctl run --build-network`） | 在 kit 中，也在它的檢查清單中（C13）；尚未透過 dispatcher 見到 |
-| worker 的 sandbox 中有專案需要的工具鏈（例如 Node） | 沒有：一個專案的 worker 找不到 Node。需要 kit（含有它的 image 或 template，或把它的下載 host 加入 build 清單）或專案自己解決 |
+| worker 的 sandbox 中有專案需要的工具鏈（例如 Node） | 不在 image 裡；由專案在 brief 中安裝。已見到：在 sandbox 中執行 `sudo apt-get install -y nodejs-24` 裝好了 Node v24，來源是每個 sandbox 都連得到的 Docker Hardened Images apt repo。同一個 repo 的 npm（`npm-12`）尚未試過 |
 | 在 kit 建議的 ruleset 中，`main-merge` 改為選用 | sandbox kit 的一個 pull request 中（`agentctl rulesets --main-merge`） |
 
 ## 11. 有證據才加入
