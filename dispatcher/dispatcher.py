@@ -47,6 +47,8 @@ SERVER = {"name": "agent-conductor-dispatcher", "version": "0.2.0"}
 
 ROLES = ("designer", "design-reviewer", "test-writer", "implementer", "reviewer")
 NO_TOKEN_ROLES = ("design-reviewer", "reviewer")
+# Roles that build and run tests, and so get the package registries (design, section 9).
+BUILD_NETWORK_ROLES = ("test-writer", "implementer", "reviewer")
 HARNESSES = ("claude", "codex")
 # Pairs of roles that must run on different harnesses within one story (design, section 5).
 SEPARATE = (("test-writer", "implementer"), ("implementer", "reviewer"), ("designer", "design-reviewer"))
@@ -299,8 +301,10 @@ def git_story_exists(project: Path, story: str, mirror: Path, url: str | None = 
 
 class Dispatcher:
     def __init__(self, state: State, project: Path, agentctl: str, harnesses=HARNESSES,
-                 max_workers: int = 2, max_runs: int = 3, spawn=None, story_exists=None):
+                 max_workers: int = 2, max_runs: int = 3, spawn=None, story_exists=None,
+                 build_network_roles=BUILD_NETWORK_ROLES):
         self.state, self.project, self.agentctl = state, project, agentctl
+        self.build_network_roles = tuple(build_network_roles)
         self.harnesses, self.max_workers, self.max_runs = tuple(harnesses), max_workers, max_runs
         self.spawn = spawn or self._spawn_runner
         self.story_exists = story_exists or (
@@ -358,7 +362,8 @@ class Dispatcher:
             with os.fdopen(fd, "w") as out:
                 out.write(prompt)
             data = {"id": run, "role": role, "story": story, "harness": harness, "status": "starting",
-                    "token": role not in NO_TOKEN_ROLES, "pass_sha256": sha(pass_), "started": now(),
+                    "token": role not in NO_TOKEN_ROLES, "build_network": role in self.build_network_roles,
+                    "pass_sha256": sha(pass_), "started": now(),
                     "ended": None, "pid": None, "runner_up": False, "result": None, "questions": 0}
             self.state.put_run(data)
             self.state.event("started", run, role=role, story=story, harness=harness)
@@ -399,6 +404,8 @@ class Dispatcher:
                "--mcp", "conductor-worker"]
         if not data["token"]:
             cmd.append("--no-token")
+        if data.get("build_network"):       # decided when the run started, from its role
+            cmd.append("--build-network")
         return cmd
 
     def _spawn_runner(self, run: str) -> int:
@@ -800,6 +807,18 @@ def default_state(project: Path) -> Path:
     return base / sha(str(project.resolve()))[:12]
 
 
+def build_network_roles(text: str) -> tuple:
+    """The --build-network-roles option: roles separated by commas, or "none"."""
+    if text.strip() == "none":
+        return ()
+    roles = tuple(r.strip() for r in text.split(",") if r.strip())
+    unknown = [r for r in roles if r not in ROLES]
+    if unknown or not roles:
+        raise argparse.ArgumentTypeError(f"not a role: {', '.join(unknown) or text!r}; "
+                                         f"one or more of {', '.join(ROLES)}, or none")
+    return roles
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--role", choices=["lead", "worker", "runner"], required=True)
@@ -809,12 +828,17 @@ def main(argv=None) -> int:
     parser.add_argument("--harnesses", default="claude,codex")
     parser.add_argument("--max-workers", type=int, default=2)
     parser.add_argument("--max-runs", type=int, default=3)
+    parser.add_argument("--build-network-roles", type=build_network_roles,
+                        default=",".join(BUILD_NETWORK_ROLES),
+                        help="roles that get the package registries (agentctl run --build-network), "
+                             "comma-separated, or none")
     parser.add_argument("--run", help="for --role runner: the run to execute")
     args = parser.parse_args(argv)
     project = Path(args.project).expanduser().resolve()
     state = State(Path(args.state).expanduser() if args.state else default_state(project))
     harnesses = [h for h in args.harnesses.split(",") if h in HARNESSES] or ["claude"]
-    dispatcher = Dispatcher(state, project, args.agentctl, harnesses, args.max_workers, args.max_runs)
+    dispatcher = Dispatcher(state, project, args.agentctl, harnesses, args.max_workers, args.max_runs,
+                            build_network_roles=args.build_network_roles)
     if args.role == "runner":
         return dispatcher.run_worker(args.run)
     state.journal(args.role, "serve", project=str(project))

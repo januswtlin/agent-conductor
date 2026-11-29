@@ -10,7 +10,7 @@
 
 - 它在 sbx MCP gateway 註冊兩次：`conductor-lead`（lead 的工具）只掛在 lead 的 sandbox 上，`conductor-worker`（提問與回報）掛在每個工作者的 sandbox 上。
 - 它的狀態是 `~/.local/state/agent-conductor/<project hash>/` 底下的檔案，在鎖之下變更：執行、問題與答案、lead 的訊息、事件佇列、prompt，以及一份只能附加的 `journal.jsonl`，記錄每次呼叫與拒絕。
-- 每個工作者由一個脫離的 runner 程序執行，它在專案裡呼叫 `agentctl run HARNESS --prompt-file … --json --mcp conductor-worker [--no-token]` 並記錄結果，所以工作者能活得比啟動它的 server 久。
+- 每個工作者由一個脫離的 runner 程序執行，它在專案裡呼叫 `agentctl run HARNESS --prompt-file … --json --mcp conductor-worker [--no-token] [--build-network]` 並記錄結果，所以工作者能活得比啟動它的 server 久。`--no-token` 給 reviewer 與 design reviewer；`--build-network`（kit 的 `sandbox/allowlist-build.txt` 中的套件 registry）給 test writer、implementer 與 reviewer，讓它們能安裝相依套件並執行測試。它只開放 registry；sandbox 的 image 裡沒有的 runtime（例如 Node），它不會安裝。它暴露了什麼，見設計第 9 節。
 - 它在 Mac 上、所有 sandbox 之外，以你的權限執行。lead 或工作者送來的一切都是資料：只會被儲存與顯示，唯一進到指令列的方式，是作為 prompt 檔案的內容。
 
 ## 在 Mac 上設定
@@ -39,7 +39,7 @@ cd REPO && agentctl run --agent --mcp conductor-lead --label lead
 
 如果要讓 lead 使用 Opus，在 lead 的 Claude Code 裡先執行 `/model opus`，再執行 `/remote-control`，並請它用 `dispatch_guide` 工具讀它的說明。之後就從手機跟它對話。
 
-server 的選項（加進 `--args`）：`--harnesses claude,codex`（預設兩者；只有一個時，分開模型的規則無法適用）、`--max-workers 2`、`--max-runs 3`。
+server 的選項（加進 `--args`）：`--harnesses claude,codex`（預設兩者；只有一個時，分開模型的規則無法適用）、`--max-workers 2`、`--max-runs 3`、`--build-network-roles test-writer,implementer,reviewer`（預設值；`none` 表示沒有任何角色取得 registry）。當某個 harness 用量用完又無法重設時，在 `conductor-lead` 的 `--args` 中加上 `--harnesses claude`（或 `codex`）重新註冊，並重新啟動 lead；這些選項只對啟動 worker 的那個 server 有作用；這時分開模型的規則關閉，每個 pull request 都要註明這一點。
 
 ## 測試
 

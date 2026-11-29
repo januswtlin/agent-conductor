@@ -184,6 +184,49 @@ class RuleTests(Base):
         self.assertIn("--no-token", cmd)
         self.assertEqual(cmd[cmd.index("--mcp") + 1], "conductor-worker")
 
+    def start_each_role(self, disp):
+        disp.max_workers = 9
+        harness = {"designer": "claude", "design-reviewer": "codex", "test-writer": "claude",
+                   "implementer": "codex", "reviewer": "claude"}
+        runs = {role: disp.start(role, "s1", harness[role], "x")["run"] for role in d.ROLES}
+        return {role: disp.command(self.state.get_run(run)) for role, run in runs.items()}
+
+    def test_the_roles_that_build_and_run_tests_get_the_registries_and_no_other(self):
+        cmds = self.start_each_role(self.disp)
+        for role in ("test-writer", "implementer", "reviewer"):
+            self.assertIn("--build-network", cmds[role], role)
+        for role in ("designer", "design-reviewer"):
+            self.assertNotIn("--build-network", cmds[role], role)
+
+    def test_reviewers_still_get_no_token_with_the_registries(self):
+        cmds = self.start_each_role(self.disp)
+        for role in ("reviewer", "design-reviewer"):
+            self.assertIn("--no-token", cmds[role], role)
+        for role in ("designer", "test-writer", "implementer"):
+            self.assertNotIn("--no-token", cmds[role], role)
+
+    def test_a_project_can_choose_the_roles_or_turn_the_registries_off(self):
+        cmds = self.start_each_role(self.make(spawn=self.idle_spawn, build_network_roles=()))
+        self.assertFalse(any("--build-network" in cmd for cmd in cmds.values()))
+        for run in self.state.runs():
+            self.finish(run["id"])
+        disp = self.make(spawn=self.idle_spawn, max_runs=9, build_network_roles=("designer",))
+        cmds = self.start_each_role(disp)
+        self.assertEqual([r for r, cmd in cmds.items() if "--build-network" in cmd], ["designer"])
+
+    def test_the_option_takes_known_roles_or_none(self):
+        self.assertEqual(d.build_network_roles("none"), ())
+        self.assertEqual(d.build_network_roles("reviewer, implementer"), ("reviewer", "implementer"))
+        for bad in ("lead", "reviewer,deployer", ""):
+            with self.assertRaises(d.argparse.ArgumentTypeError, msg=bad):
+                d.build_network_roles(bad)
+
+    def test_the_runner_uses_what_was_decided_when_the_run_started(self):
+        run = self.make(spawn=self.idle_spawn, build_network_roles=("designer",)).start(
+            "designer", "f1", "claude", "x")["run"]
+        later = self.make(spawn=self.idle_spawn, build_network_roles=())
+        self.assertIn("--build-network", later.command(self.state.get_run(run)))
+
     def test_the_brief_reaches_only_the_prompt_file_never_the_command_line(self):
         brief = "x; rm -rf / `id` $(id)"
         run = self.disp.start("designer", "f1", "claude", brief)["run"]
