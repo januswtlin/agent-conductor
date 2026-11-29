@@ -178,12 +178,12 @@ agent token 可以推送 branch、開啟 pull request、在其中留言並 merge
 | Claude Code 與 Codex 在每個新 sandbox 中免人工登入 | 已見到 |
 | 從 sandbox 使用 Remote Control | 已見到，需開啟 sbx 的 `claude.remoteControl`（`AGENT_REMOTE_CONTROL=1 agentctl setup`） |
 | Mac 上的一個程式，能透過 sbx MCP gateway 從 sandbox 連到，並能啟動另一個 sandbox | 已在實驗中見到（`experiments/mcp-gateway/`） |
-| 一個可以開 pull request 的 token profile | sandbox kit 進行中 |
-| `agentctl run` 把 dispatcher 附加到它啟動的 sandbox（`--static-mcp`） | 待辦 |
-| 沒有 GitHub token 的執行 | 待辦 |
-| 把一次執行的結果交還給 host（裁決檔案、最後一則訊息） | 待辦 |
-| 為 lead 提供明確結束的長期執行 | 待辦（互動式的 `agentctl run` 已很接近） |
-| 在 kit 建議的 ruleset 中，`main-merge` 改為選用 | 待辦 |
+| 一個可以開 pull request 的 token profile | 已見到：lead 開了 pull request |
+| `agentctl run` 把 dispatcher 附加到它啟動的 sandbox（`--mcp`） | 已見到：在第二次端到端執行中，Claude Code 與 Codex 的 worker 呼叫了 dispatcher 的工具 |
+| 沒有 GitHub token 的執行 | 已見到：reviewer 透過 dispatcher 以 `--no-token` 執行 |
+| 把一次執行的結果交還給 host（裁決檔案、最後一則訊息） | 已見到：reviewer 的 `verdict.json` 送到了 lead |
+| 為 lead 提供明確結束的長期執行 | 已見到：在一直開著的終端機視窗中執行互動式的 `agentctl run` |
+| 在 kit 建議的 ruleset 中，`main-merge` 改為選用 | sandbox kit 的一個 pull request 中（`agentctl rulesets --main-merge`） |
 
 ## 11. 有證據才加入
 
@@ -202,7 +202,6 @@ agent token 可以推送 branch、開啟 pull request、在其中留言並 merge
 4. **限度**：同時的 worker 數、每個 story 與角色的執行次數。建議：二與三。
 5. **路徑**：如第 8 節，或專案自己的（formosan-serow 把 story 放在 `docs/specs/`）。建議：可依專案設定，預設為第 8 節。
 6. **由 lead merge**（第 4.2 節），不套用 `main-merge`。建議：是，在第 9 節的兩個條件下。
-7. **formosan-serow 的部署**：`deploy.sh` 在 Mac 上建置 `origin/main`，而 Mac 持有正式環境的 `AWS_PROFILE`，所以第 9 節的條件 2 在那裡還不成立。建議：在 formosan-serow 由 lead merge 之前，先把建置移進 sandbox；在那之前，那裡由 director merge。
 
 ## 13. 不在範圍內
 

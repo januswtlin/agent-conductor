@@ -178,12 +178,12 @@ That holds only while the default branch is not production. Two conditions keep 
 | Claude Code and Codex logged in in every new sandbox, unattended | Seen |
 | Remote Control from a sandbox | Seen, with sbx's `claude.remoteControl` on (`AGENT_REMOTE_CONTROL=1 agentctl setup`) |
 | A program on the Mac reachable from a sandbox through the sbx MCP gateway, able to start another sandbox | Seen in an experiment (`experiments/mcp-gateway/`) |
-| One token profile that can open pull requests | In progress in the sandbox kit |
-| `agentctl run` attaching the dispatcher to the sandboxes it starts (`--static-mcp`) | To do |
-| A run with no GitHub token | To do |
-| A run's result handed back to the host (the verdict file, the last message) | To do |
-| A long-lived run that is ended explicitly, for the lead | To do (an interactive `agentctl run` is close) |
-| The `main-merge` ruleset optional in the kit's suggested rulesets | To do |
+| One token profile that can open pull requests | Seen: the lead opened pull requests |
+| `agentctl run` attaching the dispatcher to the sandboxes it starts (`--mcp`) | Seen: Claude Code and Codex workers called the dispatcher's tools in the second end-to-end run |
+| A run with no GitHub token | Seen: a reviewer ran with `--no-token` through the dispatcher |
+| A run's result handed back to the host (the verdict file, the last message) | Seen: the reviewer's `verdict.json` reached the lead |
+| A long-lived run that is ended explicitly, for the lead | Seen: an interactive `agentctl run` in a terminal window left open |
+| The `main-merge` ruleset optional in the kit's suggested rulesets | In a pull request in the sandbox kit (`agentctl rulesets --main-merge`) |
 
 ## 11. Added only on evidence
 
@@ -202,7 +202,6 @@ That holds only while the default branch is not production. Two conditions keep 
 4. **Limits**: workers at once, runs per story and role. Recommended: two and three.
 5. **Paths**: as in section 8, or the project's own (formosan-serow keeps stories in `docs/specs/`). Recommended: configurable per project, defaulting to section 8.
 6. **The lead merges** (section 4.2), with `main-merge` not applied. Recommended: yes, under the two conditions in section 9.
-7. **formosan-serow's deploy**: `deploy.sh` builds `origin/main` on the Mac, which holds the production `AWS_PROFILE`, so condition 2 of section 9 does not hold there yet. Recommended: move the build into a sandbox before the lead merges in formosan-serow; until then, the director merges there.
 
 ## 13. Not in scope
 
