@@ -2,7 +2,7 @@
 
 *繁體中文：[design-zh-TW.md](design-zh-TW.md). The English version governs if the two differ.*
 
-Status: proposed, for the director's approval. Section 12 records the decisions the director has made and lists those still open. Section 10 says which parts have been seen working on a real Mac.
+Status: proposed, for the director's approval. Section 12 records the decisions the director has made. Section 10 says which parts have been seen working on a real Mac.
 
 ## 1. What this is
 
@@ -247,11 +247,9 @@ Decided by the director, 2026-11-29:
 2. **Who approves stories: the lead, except the acceptance of a high-risk story,** which the director approves before its tests are written. The director confirms each sprint's risk list.
 3. **Design review rounds: none by default.** The per-story review and the tests-first rule catch what the design reviews caught. A design review is added on evidence (section 11).
 4. **Limits: two workers at once and three runs per story and role,** kept.
-
-Still open:
-
-5. **Paths**: as in section 8, or the project's own (a project may keep its stories in `docs/specs/`, for example). Recommended: configurable per project, defaulting to section 8.
-6. **The lead merges** (section 4.2), with `main-merge` not applied. Recommended: yes, under the two conditions in section 9.
+5. **Paths: each project may set its own,** defaulting to section 8. The dispatcher finds a story under section 8's paths and under `docs/specs/`; an option for other paths is added when a project needs one.
+6. **The lead merges** (section 4.2), with `main-merge` not applied, under the two conditions in section 9.
+7. **A feature that has no directory yet: the lead merges its first story's skeleton before it starts a designer on it.** The dispatcher keeps requiring the directory on the default branch; letting it accept a feature listed in the roadmap is added when this happens often.
 
 ## 13. Not in scope
 
