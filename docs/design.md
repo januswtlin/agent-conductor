@@ -192,8 +192,14 @@ One agent GitHub App per developer, as in the sandbox kit, with one narrowed tok
 | Run | GitHub token | Network | Sandbox |
 |---|---|---|---|
 | Lead | the agent token | base | long-lived, ended explicitly |
-| Designer, test writer, implementer | the agent token | base, plus registries when it builds | one run |
-| Design reviewer, reviewer | none | base, plus registries when it runs tests | one run |
+| Designer | the agent token | base | one run |
+| Test writer, implementer | the agent token | base, plus the package registries | one run |
+| Design reviewer | none | base | one run |
+| Reviewer | none | base, plus the package registries | one run |
+
+**Registries.** The roles that build and run tests (by default the test writer, the implementer and the reviewer) get the sandbox kit's `agentctl run --build-network`, which allows, for that sandbox only, the hosts in the kit's `sandbox/allowlist-build.txt`: npm, PyPI, the Go module proxy and checksum database, and crates.io. The designer and the design reviewer read and write documents and keep the base network. The dispatcher decides it from the role, not the lead: the network is a safety rule (principle 1). A project changes the roles with the dispatcher's `--build-network-roles` option (`none` turns it off for all) and trims the registries it does not use in the kit's list. The option gives network access only: it installs no toolchain. A project whose tests need a runtime that the harness's sandbox image lacks (Node, for example) still cannot run them (section 10).
+
+What it costs. Each registry is one more host a sandbox can send data to; a registry takes uploads only with a credential the sandbox does not have, but a request's path and headers still reach a third party. More seriously, a worker can now fetch and run code nobody reviewed: a package and its install scripts. In the test writer's and the implementer's sandboxes that code runs where the proxy puts the agent token on every request to GitHub, so a malicious package could push to a branch, comment, open or merge a pull request; every such merge stays revertible (below). In the reviewer's sandbox, which has no token, it can only send data out. What limits it: a new dependency shows in the manifest and lockfile of the diff the reviewer reads; installs use the lockfile (`npm ci` and the like); and the sandbox holds only placeholder credentials and the repository, which is on GitHub already.
 
 The agent token can push branches, open, comment on and merge pull requests, and open issues. The sandbox kit's `main` ruleset protects the default branch: changes only through a pull request, no force-push, no deletion. So every merge stays in the history and can be reverted. Its `tags` ruleset stays as well. Its `main-merge` ruleset, which refuses merges by the agent token, is not used: a wrong change on the default branch is reverted, not prevented.
 
@@ -218,6 +224,8 @@ That holds only while the default branch is not production. Two conditions keep 
 | A run with no GitHub token | Seen: a reviewer ran with `--no-token` through the dispatcher |
 | A run's result handed back to the host (the verdict file, the last message) | Seen: the reviewer's `verdict.json` reached the lead |
 | A long-lived run that is ended explicitly, for the lead | Seen: an interactive `agentctl run` in a terminal window left open |
+| Package registries for one run (`agentctl run --build-network`) | In the kit and in its checklist (C13); not yet seen through the dispatcher |
+| A project's toolchain (Node, for example) in a worker's sandbox | Not there: a project's workers found no Node. Needs the kit (an image or template with it, or its download host in the build list) or the project |
 | The `main-merge` ruleset optional in the kit's suggested rulesets | In a pull request in the sandbox kit (`agentctl rulesets --main-merge`) |
 
 ## 11. Added only on evidence

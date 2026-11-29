@@ -10,7 +10,7 @@ Status: seen working on a Mac in two end-to-end runs: a designer, then a test wr
 
 - It is registered twice with the sbx MCP gateway: `conductor-lead` (the lead's tools) is attached only to the lead's sandbox, `conductor-worker` (asking and reporting) to every worker's sandbox.
 - Its state is files under `~/.local/state/agent-conductor/<project hash>/`, changed under a lock: runs, questions and answers, messages from the lead, the event queue, the prompts, and an append-only `journal.jsonl` of every call and refusal.
-- Each worker is run by a detached runner process that calls `agentctl run HARNESS --prompt-file … --json --mcp conductor-worker [--no-token]` in the project and records the result, so a worker outlives the server that started it.
+- Each worker is run by a detached runner process that calls `agentctl run HARNESS --prompt-file … --json --mcp conductor-worker [--no-token] [--build-network]` in the project and records the result, so a worker outlives the server that started it. `--no-token` goes to the reviewer and the design reviewer; `--build-network` (the package registries in the kit's `sandbox/allowlist-build.txt`) to the test writer, the implementer and the reviewer, so they can install dependencies and run the tests. It opens the registries only; a runtime the sandbox's image lacks, such as Node, is not installed by it. Design section 9 says what it exposes.
 - It runs on the Mac with your permissions, outside every sandbox. Everything a lead or a worker sends is data: it is stored and shown, and reaches a command line only as the contents of the prompt file.
 
 ## Setup on the Mac
@@ -39,7 +39,7 @@ cd REPO && agentctl run --agent --mcp conductor-lead --label lead
 
 In the lead's Claude Code, run `/model opus` if you want the lead on Opus, then `/remote-control`, and ask it to read its guide with the `dispatch_guide` tool. From then on, talk to it from your phone.
 
-Options for the servers (add them to `--args`): `--harnesses claude,codex` (default both; with one, the separation rule cannot apply), `--max-workers 2`, `--max-runs 3`.
+Options for the servers (add them to `--args`): `--harnesses claude,codex` (default both; with one, the separation rule cannot apply), `--max-workers 2`, `--max-runs 3`, `--build-network-roles test-writer,implementer,reviewer` (the default; `none` gives no role the registries). When one harness has no usage left and cannot be reset, register `conductor-lead` again with `--harnesses claude` (or `codex`) in its `--args` and restart the lead; the options matter only to that server, which starts the workers; the separation rule is then off, and each pull request says so.
 
 ## Tests
 
