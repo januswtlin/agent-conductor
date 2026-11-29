@@ -10,7 +10,7 @@
 
 - 它在 sbx MCP gateway 註冊兩次：`conductor-lead`（lead 的工具）只掛在 lead 的 sandbox 上，`conductor-worker`（提問與回報）掛在每個工作者的 sandbox 上。
 - 它的狀態是 `~/.local/state/agent-conductor/<project hash>/` 底下的檔案，在鎖之下變更：執行、問題與答案、lead 的訊息、事件佇列、prompt，以及一份只能附加的 `journal.jsonl`，記錄每次呼叫與拒絕。
-- 每個工作者由一個脫離的 runner 程序執行，它在專案裡呼叫 `agentctl run HARNESS --prompt-file … --json --mcp conductor-worker [--no-token] [--build-network]` 並記錄結果，所以工作者能活得比啟動它的 server 久。`--no-token` 給 reviewer 與 design reviewer；`--build-network`（kit 的 `sandbox/allowlist-build.txt` 中的套件 registry）給 test writer、implementer 與 reviewer，讓它們能安裝相依套件並執行測試。它只開放 registry；sandbox 的 image 裡沒有的 runtime（例如 Node），它不會安裝。它暴露了什麼，見設計第 9 節。
+- 每個工作者由一個脫離的 runner 程序執行，它在專案裡呼叫 `agentctl run HARNESS --prompt-file … --json --mcp conductor-worker [--no-token] [--build-network]` 並記錄結果，所以工作者能活得比啟動它的 server 久。`--no-token` 給 reviewer 與 design reviewer；`--build-network`（kit 的 `sandbox/allowlist-build.txt` 中的套件 registry）給 test writer、implementer 與 reviewer，讓它們能安裝相依套件並執行測試。它只開放 registry；sandbox 的 image 裡沒有的 runtime（例如 Node），由 worker 在 brief 要求時用 apt 安裝（例如 `sudo apt-get install -y nodejs-24`）。它暴露了什麼，見設計第 9 節。
 - 它在 Mac 上、所有 sandbox 之外，以你的權限執行。lead 或工作者送來的一切都是資料：只會被儲存與顯示，唯一進到指令列的方式，是作為 prompt 檔案的內容。
 
 ## 在 Mac 上設定
