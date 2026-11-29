@@ -14,7 +14,7 @@ The first project to use it is one person's (the director's) product, with agent
 
 1. **Judgement where judgement is needed, mechanism where safety is.** Deciding what to do next, reading a failure and choosing how to recover, and answering a worker's question need judgement: an agent (the lead) does them. Starting a sandbox, which credentials and network it gets, which model may write which part, and how many may run are safety rules: a small program (the dispatcher) enforces them, and the lead cannot bypass it. A fixed program that also decides the flow fails at the first case nobody wrote down; an agent that also holds the rules can be talked out of them.
 2. **Memory lives in files, not in sessions.** The project's files and GitHub are the record: requirements, designs, stories, decisions, the questions asked and their answers. A session's context is a cache. A session can be lost, compacted or restarted without anything being lost.
-3. **The director decides.** Agents propose, explain and carry out. Anything costly to reverse, or that a user would notice, reaches the director as a question with options and a recommendation. Nothing merges without the director.
+3. **The director decides.** Agents propose, explain and carry out. Anything costly to reverse, or that a user would notice, reaches the director as a question with options and a recommendation. The default branch is not production: the lead merges a story once its review and tests pass, and every merge can be reverted. What reaches production is the director's (section 9).
 4. **Separation of duties is enforced by the environment, not asked for.** Every worker runs in its own fresh sandbox. The agent that wrote the code does not review it; the reviewer has no GitHub token; the test writer and the implementer of a story run on different models. The dispatcher refuses anything else.
 5. **Talk in real time, record in GitHub.** The lead and the workers talk through the dispatcher while they work, without waiting on GitHub. What was asked and decided is written back to the project's files and GitHub afterwards.
 6. **Add machinery on evidence.** Parts this design leaves out (a deterministic scheduler, a message bus, push notifications into sessions) are added when a real run shows they are needed, not before (section 11).
@@ -23,8 +23,8 @@ The first project to use it is one person's (the director's) product, with agent
 
 | Role | What it is | Where it runs | GitHub token | Does |
 |---|---|---|---|---|
-| Director | A person | | Their own account, an admin | Approves requirements and designs; merges; answers what is escalated |
-| Lead | One long-lived Claude Code session | A sandbox, reached with Remote Control | The agent token | Keeps the plan; dispatches workers through the dispatcher; answers their questions within its limits (section 7); explains anything to the director in as much detail as asked; writes decision records; opens pull requests |
+| Director | A person | | Their own account, an admin | Approves requirements and designs; deploys to production; answers what is escalated |
+| Lead | One long-lived Claude Code session | A sandbox, reached with Remote Control | The agent token | Keeps the plan; dispatches workers through the dispatcher; answers their questions within its limits (section 7); explains anything to the director in as much detail as asked; writes decision records; opens and merges pull requests |
 | Designer | A fresh session per design round | Its own sandbox, one run | The agent token | Writes and revises a feature design and its stories |
 | Design reviewer | A fresh session per round, another model than the designer's | Its own sandbox, one run | None | Reviews a design against the requirement and the project's records |
 | Test writer | A fresh session per story | Its own sandbox, one run | The agent token | Writes the story's tests from its acceptance criteria; they must fail first |
@@ -61,7 +61,7 @@ director ─talk─► lead ─► requirement.md (PR) ─director merges─► 
 For each story, in the order the design gives:
 
 ```
-lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─► lead reports ─► director merges
+lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─► lead merges ─► director deploys
             │                │
             └────────────────┴──► ask_lead ─► lead answers, or escalates to the director
 ```
@@ -69,7 +69,7 @@ lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─�
 1. The lead dispatches the test writer, then the implementer, then the reviewer, each in a fresh sandbox with a brief: the story, the design, and anything learnt so far. None inherits another's session.
 2. A worker that cannot decide something from the files asks the lead and waits (section 6). It does not guess.
 3. Mechanical gates (the tests ran and passed, every test case has a test, the tests failed before the change) and the reviewer's verdict decide whether the story is ready.
-4. The director merges. Automatic merging can come later, once the gates have agreed with the director for a while.
+4. The lead merges once the reviewer has approved the head commit, the tests pass on it, and no question escalated to the director is open. A change the director keeps for themselves (section 7) goes to the director instead. The director decides when the default branch goes to production.
 5. The implementer adds "notes for later stories" to its pull request; on merge the lead appends them to the design's notes section.
 6. If implementation shows the design is wrong, the story stops and the design goes back to discovery for an amendment. A story never silently diverges from its design.
 
@@ -128,6 +128,7 @@ The lead works in a loop: dispatch, wait for the next event (at most about a min
 | The answer is already in a requirement, design, story or decision record (it points to it) | Anything a user would notice |
 | A choice that is reversible within days and changes nothing a user sees: a library, a parameter, a test's design | Anything costly to reverse: data model, interfaces between parts, security, money, messages to real people |
 | | Anything the records contradict each other on |
+| | Merging a change to the records of the director's decisions (requirements, designs, stories, decision records), to the agents' instructions or settings, or to deploy scripts and infrastructure |
 
 Every answer that decides something is written into the file it belongs to (the design, the story or a new decision record) in a pull request, so the director can see later what was decided on their behalf, and change it.
 
@@ -159,7 +160,12 @@ One agent GitHub App per developer, as in the sandbox kit, with one narrowed tok
 | Designer, test writer, implementer | the agent token | base, plus registries when it builds | one run |
 | Design reviewer, reviewer | none | base, plus registries when it runs tests | one run |
 
-The agent token can push branches, open and comment on pull requests and issues. It cannot merge into the default branch or touch tags: the sandbox kit's `main-merge` and `tags` rulesets refuse it (seen: HTTP 405 for a merge through the API). Merging is the director's. If a project ever requires approving reviews, it must require them from code owners who are people, since the agent token can approve.
+The agent token can push branches, open, comment on and merge pull requests, and open issues. The sandbox kit's `main` ruleset protects the default branch: changes only through a pull request, no force-push, no deletion. So every merge stays in the history and can be reverted. Its `tags` ruleset stays as well. Its `main-merge` ruleset, which refuses merges by the agent token, is not used: a wrong change on the default branch is reverted, not prevented.
+
+That holds only while the default branch is not production. Two conditions keep it so:
+
+1. Nothing deploys to production on a push to the default branch. A production deploy is the director's action, and production secrets live in GitHub environments that need the director's approval, never as repository secrets.
+2. Code from the default branch is not run on the Mac outside a sandbox, the build of a deploy included, since the Mac may hold production credentials. If a project ever requires approving reviews, it must require them from code owners who are people, since the agent token can approve.
 
 **Attribution.** All agents act through one App, so GitHub shows them as one bot. Judgements that matter (a verdict, a design review, an escalation) carry a header the dispatcher adds and the agent cannot forge: role, model, story, commit and run. If GitHub itself must tell roles apart (for example a required check that only the reviewer may set), that role gets its own App; not before.
 
@@ -172,11 +178,12 @@ The agent token can push branches, open and comment on pull requests and issues.
 | Claude Code and Codex logged in in every new sandbox, unattended | Seen |
 | Remote Control from a sandbox | Seen, with sbx's `claude.remoteControl` on (`AGENT_REMOTE_CONTROL=1 agentctl setup`) |
 | A program on the Mac reachable from a sandbox through the sbx MCP gateway, able to start another sandbox | Seen in an experiment (`experiments/mcp-gateway/`) |
-| One token profile that can open pull requests | In progress in the sandbox kit |
-| `agentctl run` attaching the dispatcher to the sandboxes it starts (`--static-mcp`) | To do |
-| A run with no GitHub token | To do |
-| A run's result handed back to the host (the verdict file, the last message) | To do |
-| A long-lived run that is ended explicitly, for the lead | To do (an interactive `agentctl run` is close) |
+| One token profile that can open pull requests | Seen: the lead opened pull requests |
+| `agentctl run` attaching the dispatcher to the sandboxes it starts (`--mcp`) | Seen: Claude Code and Codex workers called the dispatcher's tools in the second end-to-end run |
+| A run with no GitHub token | Seen: a reviewer ran with `--no-token` through the dispatcher |
+| A run's result handed back to the host (the verdict file, the last message) | Seen: the reviewer's `verdict.json` reached the lead |
+| A long-lived run that is ended explicitly, for the lead | Seen: an interactive `agentctl run` in a terminal window left open |
+| The `main-merge` ruleset optional in the kit's suggested rulesets | In a pull request in the sandbox kit (`agentctl rulesets --main-merge`) |
 
 ## 11. Added only on evidence
 
@@ -194,6 +201,7 @@ The agent token can push branches, open and comment on pull requests and issues.
 3. **How many design review rounds before it reaches the director regardless.** Recommended: three.
 4. **Limits**: workers at once, runs per story and role. Recommended: two and three.
 5. **Paths**: as in section 8, or the project's own (formosan-serow keeps stories in `docs/specs/`). Recommended: configurable per project, defaulting to section 8.
+6. **The lead merges** (section 4.2), with `main-merge` not applied. Recommended: yes, under the two conditions in section 9.
 
 ## 13. Not in scope
 

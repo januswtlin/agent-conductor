@@ -14,7 +14,7 @@
 
 1. **需要判斷的地方用判斷，涉及安全的地方用機制。** 決定下一步做什麼、讀懂失敗並選擇如何復原、回答 worker 的問題，都需要判斷：由 agent（lead）處理。啟動 sandbox、它取得哪些憑證與網路、哪個模型可以寫哪個部分、可以同時執行幾個，這些是安全規則：由一個小程式（dispatcher）強制執行，lead 無法繞過。同時決定流程的固定程式，遇到沒人寫下的第一個案例就會失敗；同時掌握規則的 agent，則可能被說服而放棄規則。
 2. **記憶存在檔案裡，不在 session 裡。** 專案的檔案與 GitHub 就是紀錄：需求、設計、story、決定、提出的問題與其答案。session 的 context 只是快取。session 可以遺失、被壓縮或重新啟動，而不會遺失任何東西。
-3. **由 director 決定。** agent 提議、說明並執行。任何難以回復的事，或使用者會注意到的事，都以問題的形式交給 director，附上選項與建議。沒有 director 就不會 merge。
+3. **由 director 決定。** agent 提議、說明並執行。任何難以回復的事，或使用者會注意到的事，都以問題的形式交給 director，附上選項與建議。預設 branch 不是正式環境：story 的審查與測試通過後，由 lead merge，而每一次 merge 都能 revert。什麼會到達正式環境，由 director 決定（第 9 節）。
 4. **職責分離由環境強制執行，而不是靠要求。** 每個 worker 都在自己全新的 sandbox 中執行。寫程式的 agent 不審查它；reviewer 沒有 GitHub token；同一個 story 的 test writer 與 implementer 使用不同的模型。dispatcher 拒絕其他任何做法。
 5. **即時溝通，記錄在 GitHub。** lead 與 worker 在工作時透過 dispatcher 對話，不必等 GitHub。問了什麼、決定了什麼，事後再寫回專案的檔案與 GitHub。
 6. **有證據才加機制。** 本設計刻意不包含的部分（確定性的 scheduler、訊息 bus、把通知推送進 session）要等到真實執行顯示確實需要時才加入，不提前加入（第 11 節）。
@@ -23,8 +23,8 @@
 
 | 角色 | 是什麼 | 在哪裡執行 | GitHub token | 負責 |
 |---|---|---|---|---|
-| Director | 一個人 | | 自己的帳號，admin | 核准需求與設計；merge；回答被升級上來的問題 |
-| Lead | 一個長期存在的 Claude Code session | 一個 sandbox，透過 Remote Control 連線 | agent token | 掌握計畫；透過 dispatcher 派出 worker；在其限度內回答 worker 的問題（第 7 節）；依要求的詳細程度向 director 說明任何事；撰寫決定紀錄；開 pull request |
+| Director | 一個人 | | 自己的帳號，admin | 核准需求與設計；部署到正式環境；回答被升級上來的問題 |
+| Lead | 一個長期存在的 Claude Code session | 一個 sandbox，透過 Remote Control 連線 | agent token | 掌握計畫；透過 dispatcher 派出 worker；在其限度內回答 worker 的問題（第 7 節）；依要求的詳細程度向 director 說明任何事；撰寫決定紀錄；開啟並 merge pull request |
 | Designer | 每一輪設計一個全新的 session | 自己的 sandbox，只執行一次 | agent token | 撰寫並修訂功能設計及其 story |
 | Design reviewer | 每一輪一個全新的 session，模型與 designer 不同 | 自己的 sandbox，只執行一次 | 無 | 對照需求與專案的紀錄審查設計 |
 | Test writer | 每個 story 一個全新的 session | 自己的 sandbox，只執行一次 | agent token | 依 story 的驗收條件撰寫測試；測試必須先失敗 |
@@ -61,7 +61,7 @@ director ─talk─► lead ─► requirement.md (PR) ─director merges─► 
 對每個 story，依設計給定的順序：
 
 ```
-lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─► lead reports ─► director merges
+lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─► lead merges ─► director deploys
             │                │
             └────────────────┴──► ask_lead ─► lead answers, or escalates to the director
 ```
@@ -69,7 +69,7 @@ lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─�
 1. lead 先派出 test writer，接著 implementer，再來 reviewer，各自在全新的 sandbox 中，並附上一份 brief：story、設計，以及到目前為止學到的一切。沒有任何一個承接另一個的 session。
 2. 無法從檔案中決定某件事的 worker 會詢問 lead 並等待（第 6 節）。它不會猜測。
 3. 機械式關卡（測試已執行且通過、每個 test case 都有測試、測試在變更之前是失敗的）與 reviewer 的裁決，決定 story 是否就緒。
-4. director merge。自動 merge 可以在之後加入，前提是關卡與 director 的判斷一致了一段時間。
+4. 當 reviewer 核准了 head commit、測試在其上通過，而且沒有已升級給 director 仍未回答的問題時，由 lead merge。director 保留給自己的變更（第 7 節）則交給 director。預設 branch 何時進入正式環境，由 director 決定。
 5. implementer 在它的 pull request 中加入「給後續 story 的備註」；merge 時 lead 把它們附加到設計的備註區。
 6. 如果實作顯示設計是錯的，該 story 就停止，設計回到 discovery 進行修訂。story 絕不會悄悄偏離它的設計。
 
@@ -128,6 +128,7 @@ lead 以迴圈運作：派出、等待下一個事件（最多約一分鐘）、
 | 答案已經在需求、設計、story 或決定紀錄中（它會指向該處） | 任何使用者會注意到的事 |
 | 數天內可回復、且不改變使用者所見任何事的選擇：函式庫、參數、測試的設計 | 任何難以回復的事：資料模型、各部分之間的介面、安全、金錢、發送給真實的人的訊息 |
 | | 任何紀錄之間互相矛盾的事 |
+| | merge 會改動 director 決定紀錄（需求、設計、story、決定紀錄）、agent 的指示或設定，或部署腳本與基礎設施的變更 |
 
 每個決定了某件事的答案，都會在 pull request 中寫入它所屬的檔案（設計、story 或新的決定紀錄），讓 director 日後能看到代替他們決定了什麼，並加以更改。
 
@@ -159,7 +160,12 @@ lead 的 session 重新啟動時，它從這些檔案、journal 與 GitHub 重�
 | Designer、test writer、implementer | agent token | 基本，建置時加上套件 registry | 一次執行 |
 | Design reviewer、reviewer | 無 | 基本，執行測試時加上套件 registry | 一次執行 |
 
-agent token 可以推送 branch、開啟 pull request 與 issue 並在其中留言。它不能 merge 到預設 branch，也不能動 tag：sandbox kit 的 `main-merge` 與 `tags` ruleset 會拒絕它（已見到：透過 API merge 得到 HTTP 405）。merge 由 director 負責。如果專案日後要求核准的審查，就必須要求由身為人的 code owner 核准，因為 agent token 可以核准。
+agent token 可以推送 branch、開啟 pull request、在其中留言並 merge，也可以開 issue。sandbox kit 的 `main` ruleset 保護預設 branch：只能透過 pull request 變更、不能 force-push、不能刪除。所以每一次 merge 都留在歷史裡，都能 revert。它的 `tags` ruleset 也保留。它的 `main-merge` ruleset 會拒絕 agent token 的 merge，這裡不使用：預設 branch 上錯誤的變更用 revert 處理，而不是事先阻止。
+
+這只在預設 branch 不是正式環境時成立。以下兩個條件讓它維持如此：
+
+1. 推送到預設 branch 不會觸發任何正式環境的部署。部署到正式環境是 director 的動作，正式環境的 secret 放在需要 director 核准的 GitHub environment 中，絕不作為 repository secret。
+2. 預設 branch 的程式碼不在 sandbox 之外的 Mac 上執行，包括部署時的建置，因為 Mac 可能持有正式環境的憑證。如果專案日後要求核准的審查，就必須要求由身為人的 code owner 核准，因為 agent token 可以核准。
 
 **歸屬。** 所有 agent 都透過同一個 App 行動，所以 GitHub 把它們顯示為同一個 bot。重要的判斷（裁決、設計審查、升級）帶有一個由 dispatcher 加上、agent 無法偽造的標頭：角色、模型、story、commit 與 run。如果 GitHub 本身必須區分角色（例如只有 reviewer 可以設定的必要檢查），該角色就取得自己的 App；在那之前不這麼做。
 
@@ -172,11 +178,12 @@ agent token 可以推送 branch、開啟 pull request 與 issue 並在其中留�
 | Claude Code 與 Codex 在每個新 sandbox 中免人工登入 | 已見到 |
 | 從 sandbox 使用 Remote Control | 已見到，需開啟 sbx 的 `claude.remoteControl`（`AGENT_REMOTE_CONTROL=1 agentctl setup`） |
 | Mac 上的一個程式，能透過 sbx MCP gateway 從 sandbox 連到，並能啟動另一個 sandbox | 已在實驗中見到（`experiments/mcp-gateway/`） |
-| 一個可以開 pull request 的 token profile | sandbox kit 進行中 |
-| `agentctl run` 把 dispatcher 附加到它啟動的 sandbox（`--static-mcp`） | 待辦 |
-| 沒有 GitHub token 的執行 | 待辦 |
-| 把一次執行的結果交還給 host（裁決檔案、最後一則訊息） | 待辦 |
-| 為 lead 提供明確結束的長期執行 | 待辦（互動式的 `agentctl run` 已很接近） |
+| 一個可以開 pull request 的 token profile | 已見到：lead 開了 pull request |
+| `agentctl run` 把 dispatcher 附加到它啟動的 sandbox（`--mcp`） | 已見到：在第二次端到端執行中，Claude Code 與 Codex 的 worker 呼叫了 dispatcher 的工具 |
+| 沒有 GitHub token 的執行 | 已見到：reviewer 透過 dispatcher 以 `--no-token` 執行 |
+| 把一次執行的結果交還給 host（裁決檔案、最後一則訊息） | 已見到：reviewer 的 `verdict.json` 送到了 lead |
+| 為 lead 提供明確結束的長期執行 | 已見到：在一直開著的終端機視窗中執行互動式的 `agentctl run` |
+| 在 kit 建議的 ruleset 中，`main-merge` 改為選用 | sandbox kit 的一個 pull request 中（`agentctl rulesets --main-merge`） |
 
 ## 11. 有證據才加入
 
@@ -194,6 +201,7 @@ agent token 可以推送 branch、開啟 pull request 與 issue 並在其中留�
 3. **設計審查幾輪後，不論如何都交給 director。** 建議：三輪。
 4. **限度**：同時的 worker 數、每個 story 與角色的執行次數。建議：二與三。
 5. **路徑**：如第 8 節，或專案自己的（formosan-serow 把 story 放在 `docs/specs/`）。建議：可依專案設定，預設為第 8 節。
+6. **由 lead merge**（第 4.2 節），不套用 `main-merge`。建議：是，在第 9 節的兩個條件下。
 
 ## 13. 不在範圍內
 
