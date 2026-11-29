@@ -29,16 +29,16 @@ The first project to use it is one person's (the director's) product, with agent
 | Design reviewer | A fresh session per round, another model than the designer's | Its own sandbox, one run | None | Reviews a design against the requirement and the project's records |
 | Test writer | A fresh session per story | Its own sandbox, one run | The agent token | Writes the story's tests from its acceptance criteria; they must fail first |
 | Implementer | A fresh session per story, a model other than the test writer's | Its own sandbox, one run | The agent token | Makes the tests pass; leaves notes for later stories |
-| Reviewer | A fresh session per review, another model than the implementer's | Its own sandbox, one run | None | Reviews the change against the story and the design; judges its risk; its verdict is a file the dispatcher publishes |
-| Challenger | A fresh session per change that needs strong evidence (section 10), a model other than the implementer's | Its own sandbox, one run | None | Looks for what the reviewer missed: findings only, ranked; judges risk like a reviewer |
+| Reviewer | A fresh session per review, another model than the implementer's | Its own sandbox, one run | None | Reviews the change against the story and the design, without running it; judges its risk; its verdict is a file the dispatcher reads back |
+| Challenger | A fresh session per change that needs strong evidence (section 10), a model other than the implementer's | Its own sandbox, one run | None | Looks for what the reviewer missed, without running the code: findings only, ranked; judges risk like a reviewer |
 | Verification run | No agent: the project's test commands in a fresh sandbox | Its own sandbox, one run | None | Runs the tests at an exact commit and records the commit, commands, exit codes and output, as evidence for a merge |
-| Dispatcher | A small program on the Mac: an MCP server registered with the sbx MCP gateway | The Mac, outside every sandbox | Holds the merger App's key; uses the kit's helper to publish verdicts | Starts and stops workers, enforces the rules, relays questions and answers, computes a change's risk class, merges what the policy allows, keeps the journal |
+| Dispatcher | A small program on the Mac: an MCP server registered with the sbx MCP gateway | The Mac, outside every sandbox | Holds the merger App's key | Starts and stops workers, enforces the rules, relays questions and answers, computes a change's risk class, merges what the policy allows, keeps the journal |
 
 Designer, design reviewer, test writer, implementer, reviewer and challenger are the **workers**: coding agents in their own sandboxes, each started for one task and removed after it.
 
 **Why the lead runs in a sandbox.** It reads issues, documents and the workers' messages, all of which can carry text written to mislead it. In a sandbox it holds only placeholder credentials and the allowlisted network, and it cannot reach the Mac's files, such as the director's cloud credentials. It reaches the Mac only through the dispatcher's tools. Remote Control works from a sandbox once sbx's `claude.remoteControl` is on (seen on sbx v0.54.1).
 
-**Why reviewers get no token.** The proxy puts the agent's token on every request to GitHub that leaves a sandbox, whoever makes it. A reviewer that runs the code under review would let that code use the token, for example to push to the branch it reviews. So reviews run without a GitHub credential, write their verdict to a file, and the dispatcher publishes it.
+**Why reviewers get no token.** The proxy puts the agent's token on every request to GitHub that leaves a sandbox, whoever makes it. Code run in a reviewer's sandbox would use the token, for example to push to the branch it reviews. So reviews run without a GitHub credential and write their verdict to a file the dispatcher reads back. Reviewers also do not run the code under review: the verification run does (section 10.4), so that code cannot change a verdict either.
 
 ## 4. Two workflows
 
@@ -72,7 +72,7 @@ lead ─► test writer ─► implementer ─► reviewer (─► challenger) �
 2. A worker that cannot decide something from the files asks the lead and waits (section 6). It does not guess.
 3. Mechanical gates (the tests ran and passed, every test case has a test, the tests failed before the change) and the reviewer's verdict decide whether the story is ready.
 4. The lead asks the dispatcher to merge. The dispatcher computes the change's risk class (section 10), checks the evidence that class needs, and merges it, or hands it to the director with the reasons.
-5. The implementer adds "notes for later stories" to its pull request; on merge the lead appends them to the design's notes section.
+5. The implementer adds "notes for later stories" to its pull request; on merge the lead appends them to the feature's `notes.md`, a file of its own so that notes do not change the approved design.
 6. If implementation shows the design is wrong, the story stops and the design goes back to discovery for an amendment. A story never silently diverges from its design.
 
 ## 5. The dispatcher
@@ -110,7 +110,7 @@ Tool calls are bounded: a call that might wait longer than an MCP client allows 
 5. A worker can only ask, report and read its own messages: it cannot start, stop or reach other workers.
 6. Each sandbox gets a one-time pass that ties its calls to its run.
 7. Every call, question and answer is appended to a journal on the Mac that the lead can read and cannot change.
-8. A pull request merges only through `dispatch_merge`, under the risk policy on the default branch (section 10). Neither the lead nor a worker can lower a change's class.
+8. An agent's pull request merges only through `dispatch_merge`, under the risk policy on the default branch (section 10), or by the director. Neither the lead nor a worker can lower a change's class.
 
 **What the lead does with events**: everything that is not a rule. A failed start, a red test run, a question, a worker going quiet: the dispatcher reports it as an event, and the lead decides whether to retry, change the brief, split the story or ask the director. Nothing in the flow is hard-coded, so nothing stalls on a case the program did not foresee.
 
@@ -144,10 +144,10 @@ This is where two models could agree on a mistake. The limits above, and a revie
 | Requirement | `docs/features/NNNN-slug/requirement.md` | Lead | Director (pull request) |
 | Feature design | `docs/features/NNNN-slug/design.md` | Designer | Director (pull request) |
 | Story | `docs/features/NNNN-slug/stories/NN-slug/story.md` and `spec.toml` | Designer | Director, with the design |
-| Notes for later stories | the design's last section | Implementers, appended by the lead on merge | Reviewer, with the story |
+| Notes for later stories | `docs/features/NNNN-slug/notes.md` | Implementers, appended by the lead on merge | Reviewer, with the story |
 | Decision record | `docs/decisions/NNNN-slug.md` | Lead | Director (pull request) |
 | Questions and answers | the journal; the ones that decide something, as above | Workers and lead | As for the file it changes |
-| The plan and its progress | the lead's files in the project (for example `docs/plan.md`) and the story's pull requests | Lead | Director, when it changes scope or order |
+| The plan and its progress | the lead's files in the project (for example `docs/plan.md`) and the story's pull requests | Lead | Director, when it changes scope or order (reviewers say whether it does, section 10.3) |
 
 A design is readable by a fresh session in one go. If it is not, the feature is too large and is split.
 
@@ -161,77 +161,101 @@ One agent GitHub App per developer, as in the sandbox kit, with one narrowed tok
 |---|---|---|---|
 | Lead | the agent token | base | long-lived, ended explicitly |
 | Designer, test writer, implementer | the agent token | base, plus registries when it builds | one run |
-| Design reviewer, reviewer, challenger | none | base, plus registries when it runs tests | one run |
+| Design reviewer, reviewer, challenger | none | base | one run |
 | Verification run | none | base, plus registries when it builds | one run |
 | Dispatcher (on the Mac) | the merger App's token, minted per merge | the Mac's | none |
 
 The agent token can push branches, open and comment on pull requests and issues. It cannot merge into the default branch or touch tags: the sandbox kit's `main-merge` and `tags` rulesets refuse it (seen: HTTP 405 for a merge through the API). Those rulesets stay. Merging is the director's, or the dispatcher's through a second App, the merger, that `main-merge` lets through (section 10.6). If a project ever requires approving reviews, it must require them from code owners who are people, since the agent token can approve.
 
-**Attribution.** All agents act through one App, so GitHub shows them as one bot. Judgements that matter (a verdict, a design review, an escalation, a merge decision) are posted by the dispatcher as the merger App, which no agent can act as: role, model, story, commit, run, and for a merge the risk class and its evidence. If GitHub itself must tell roles apart (for example a required check that only the reviewer may set), that role gets its own App; not before.
+**Attribution.** All agents act through one App, so GitHub shows them as one bot. Merge decisions, and the verdicts they rest on, are posted by the dispatcher as the merger App, which no agent can act as: role, harness, story, commit, run, the risk class and its evidence. Other judgements (a design review, an escalation) are quoted by the lead, who says where they came from. If GitHub itself must tell roles apart (for example a required check that only the reviewer may set), that role gets its own App; not before.
 
 ## 10. Merging by risk
 
-The director's attention is the scarcest resource in this design. Before a project has real users, the director cannot review every pull request; after it has them, the core of the product is protected mainly by tests that run before a change reaches users (a prelive environment, end-to-end and regression suites). So the director's review is kept for what neither a model nor a test can be trusted to catch: effects that cannot be undone on real people and their data, and the gates themselves. Everything else merges on evidence.
+The director's attention is the scarcest resource in this design. Before a project has real users, the director cannot review every pull request; after it has them, the core of the product is protected mainly by tests that run before a change reaches users (a prelive environment, end-to-end and regression suites). So the director's review is kept for what neither a model nor a test can be trusted to catch: effects that cannot be undone on real people, their data or the project's infrastructure, and the gates themselves. Everything else merges on evidence.
 
 ### 10.1 Who decides what
 
 | Who | Decides | Cannot |
 |---|---|---|
 | Director | The risk policy and the project's phase (both in a file on the default branch); each story's risk, when approving it; every change of the director class | |
-| Reviewer, challenger | The class of a change, within the policy: each verdict gives a class and its reasons | Move a change out of a class the rules give it |
-| Lead | When to ask for a merge; sending any change to the director | Lower a class; merge by any other means (the rulesets refuse its token) |
+| Reviewer, challenger | Whether to raise a change's class: each verdict gives a class and its reasons | Lower a class |
+| Lead | When to ask for a merge; sending any change to the director | Lower a class; choose which verdicts count; merge by any other means (the rulesets refuse its token) |
 | Dispatcher | The class the rules give; whether the evidence that class needs is there; the merge | Judge what the rules do not say: that is left to the models above, and to the director |
 
-A change's class is the strictest of: the rules' class, the story's risk, each verdict's class, and the lead's request. A model can raise a class and never lower one. This keeps judgement where judgement is needed (principle 1): the models see what a path list cannot, such as a three-line change to a fee calculation in a utility file, or a documentation change that rewrites an approved decision. And the party that wants the change merged, or that reads text written to mislead it, cannot talk a change below the rules.
+A pull request's class is the strictest of: the rules' class, the story's risk, the lead's request, and every verdict any reviewer or challenger has given on that pull request, at any commit. Approvals expire with a new commit; classes and blocking findings do not. A blocking finding stays open until a later verdict names it as resolved. A reviewer or challenger run that was stopped, failed, or ended without a valid verdict counts as a blocking finding. So a model can raise a class and never lower one, and the lead cannot shop for a calmer verdict.
+
+This keeps judgement where judgement is needed (principle 1): the models see what a path list cannot, such as a three-line change to a fee calculation in a utility file, or a note that states a decision the director never made. And the party that wants the change merged, or that reads text written to mislead it, cannot talk a change below the rules.
 
 ### 10.2 The project's phase
 
 The same change carries different risk before and after real users: before, a wrong migration is redone from scratch; after, it changes a real member's data. The policy names the phase, and only the director changes it:
 
-- **prelive**: no real users, no real money, no messages to real people. Everything can be redone.
+- **prelive**: no real users, no real money, no messages to real people. Everything in the product can be redone.
 - **live**: from the first real user on.
 
 ### 10.3 Classes
 
 | Class | What falls in it | What it needs to merge |
 |---|---|---|
-| Director | Always: production credentials or secrets; the gates themselves (the risk policy, the rulesets, the workflows, the dispatcher's settings, the agents' instruction files, the list of gate test suites); the records of the director's decisions (requirements, designs, stories, decision records), including a change that only marks one approved. In the live phase also: a migration that runs on real data, a change that moves money or sends messages to real people, and a change that removes or weakens a gate test (an end-to-end or regression test listed in the policy). Also: a story the director marked so, a verdict or the lead that sends it there, an unresolved blocking finding, a question escalated to the director and not answered, and a story over its run limits | The director merges |
-| Strong evidence | Paths and patterns the policy lists as sensitive (for formosan-serow: sign-in, tenant scoping, the booking and ledger write, money records; in the prelive phase, migrations); a new or changed dependency; a diff over the policy's size; a story marked sensitive; a change to a story's tests after the test writer's commit | Everything Standard needs, and a challenger on a model other than the implementer's with no blocking finding |
-| Standard | Any other change to code or tests | A reviewer on a model other than the implementer's approves with no blocking finding; the verification run passes at the head commit; the story's tests failed at the test writer's commit (fail-first) |
-| Documentation | Only documents that record no decision of the director's (guides, notes, comments) | A reviewer approves |
+| Director | Always: production credentials or secrets; deploy scripts, infrastructure code, and anything that runs on the Mac or with production credentials (paths the policy lists); the gates themselves (the risk policy, `CODEOWNERS`, the rulesets, `.github/`, the dispatcher's settings, the agents' instruction and settings files, the list of gate test suites); the records of the director's decisions (requirements, designs, stories, decision records), including a change that only marks one approved; a document that states a decision or tells agents what to do; a gate test id on the default branch that is missing at the head. In the live phase also: a migration that runs on real data, a change that moves money or sends messages to real people, and a change to test infrastructure. Also: a story the director marked so, a verdict or the lead that sends it there, an open blocking finding, a question escalated to the director and not answered, a story over its run limits, and a change whose evidence cannot meet the conditions in 10.4 | The director merges |
+| Strong evidence | Paths and patterns the policy lists as sensitive (for formosan-serow: sign-in, tenant scoping, the booking and ledger write, money records; in the prelive phase, migrations); a new or changed dependency; in the prelive phase, test infrastructure (runner configuration, setup files, package scripts, the gate suites' helpers); a diff over the policy's size, for the pull request or for the story so far; a story marked sensitive; a change to a story's tests after the test writer's commit; any file the dispatcher cannot read as a plain text diff (see below) | Everything Standard needs, and a challenger on a harness other than the implementer's with no blocking finding |
+| Standard | Any other change to code or tests, comments in code included | A reviewer on a harness other than the implementer's approves with no blocking finding; the verification run passes at the head commit; fail-first holds (10.4) |
+| Documentation | Plain `.md` files in directories the policy lists, and nothing else | A reviewer approves |
 
-The dispatcher works out the rules' class from the pull request's diff against the default branch: the files, their size, and patterns in the added lines that the policy lists. It reads the policy from the default branch, never from the pull request, so a change cannot alter the rules that judge it, and a change to the policy is itself of the director class.
+The dispatcher computes the rules' class itself, on its own mirror, from the diff between the head and its merge base with the current default branch, never from GitHub's file list, which is truncated for large pull requests. Paths are matched on old and new names, so a rename out of a sensitive directory still counts; patterns are matched on added and removed lines, so deleting a tenant filter counts. A file without a text diff (binary, too large), a symlink, a submodule or a mode change is Strong evidence at least. The policy is read from the default branch, never from the pull request, so a change cannot alter the rules that judge it.
+
+Whether a document states a decision or tells agents what to do, and whether a change to a plan changes scope or order, cannot be read from paths. Reviewers are asked for it in every verdict, and a yes is the director class.
 
 ### 10.4 Evidence the dispatcher produces itself
 
-An agent's report is not evidence: in the second end-to-end run, a reviewer reported its verdict without the test run its brief asked for. So for a merge the dispatcher produces the evidence itself:
+An agent's report is not evidence: in the second end-to-end run, a reviewer reported its verdict without the test run its brief asked for. Nor is a file an agent writes about its own work. So the dispatcher produces the evidence for a merge itself:
 
-- **Verification run.** A fresh sandbox without a GitHub token, at the pull request's head commit, runs the test commands the policy lists (the story's tests, and the gate suites the phase requires). The runner records the commit, each command, its exit code and the end of its output.
-- **Fail-first.** The same run at the test writer's commit: the story's tests must fail there.
-- **Verdicts tied to the commit.** A reviewer's or challenger's verdict names the commit it reviewed and its class with reasons; one about an older commit does not count.
-- **The commit at merge.** The dispatcher merges only the commit its evidence is about (GitHub's merge with the expected head SHA); if the branch has moved, it starts over.
+- **Provenance.** When a run that holds a token ends, the dispatcher fetches its branch and records the head SHA. `dispatch_merge` requires that the pull request's head is the SHA the story's last implementer run left, that the test writer's recorded SHA is an ancestor of it, and that nothing was pushed since. Commits from anyone else, the lead included, make the change of the director class.
+- **Runs on a commit the dispatcher chose.** A reviewer, challenger or verification run is started by the dispatcher on a pull request and a SHA it fetched itself. A verdict is about that SHA, whatever the verdict file says.
+- **Reviewers do not run the code.** Reviewers and challengers read; their network is the base allowlist only. Running the code is the verification run's job, so code under review cannot write or change a verdict.
+- **Verification run.** A fresh sandbox without a GitHub token and without an agent, at the head SHA, runs the test commands the policy lists (the story's tests, and the gate suites the phase requires). The exit codes are taken from the host's view of the run, never from a file in the VM.
+- **Fail-first.** The story's tests are the files the test writer's recorded commit changed. Each test case id in the story (read from the default branch) must fail at that commit and pass at the head, checked from a test report the host parses. A syntax error or a missing import fails the check, not passes it.
+- **Separation.** If the run that would provide a piece of evidence cannot be on a harness other than the implementer's (for example one harness is out of usage), the change is of the director class. Two models of the same family (Sonnet and Opus) are not another harness.
 
 ### 10.5 Deploying is separate from merging
 
 Where a project deploys its default branch to users on every merge, an automatic merge is an automatic deploy. In the live phase, the policy therefore states how the project deploys, and the dispatcher merges classes other than Documentation on its own only if a merge reaches a prelive environment, where the gate suites run, before any change reaches users. Promoting to live is the project's business (section 14); it can be automatic too, when the gate suites pass and no change of the director class is in it.
 
+Builds and deploys run agent-written code. Where they run on the Mac, which may hold production credentials, an automatic merge runs that code there at the next deploy. So the policy also states where the build runs, and until it runs in a sandbox, deploy scripts, build scripts and package lifecycle scripts are of the director class (10.3) in either phase.
+
 ### 10.6 How the dispatcher merges
 
-A second GitHub App, the **merger**, separate from the agent App: contents write and pull requests write on the project's repository. Its private key is kept on the Mac in the dispatcher's settings, readable by the director's account only, never mounted in or sent to a sandbox. It is added as a bypass actor to the `main-merge` ruleset, which keeps refusing the agent token. The `main` ruleset (changes only through a pull request) stays without bypass, so the merger too can only merge a pull request. Where a project requires code owner approval for some paths, those paths still need a person's approval, a second lock on the director class.
+A second GitHub App, the **merger**, separate from the agent App: contents write and pull requests write on the project's repository, nothing else (no administration, no workflows, no secrets). Its private key is kept on the Mac in the dispatcher's settings, readable by the director's account only, never mounted in or sent to a sandbox; a token is minted for each merge.
 
-When the lead calls `dispatch_merge`, the dispatcher computes the class, checks the evidence, and then either merges with a token minted for that merge, or hands the pull request to the director: it labels it, comments the class, the reasons and the evidence as the merger App, and notifies the director. Every decision, merged or not, goes into the journal.
+On GitHub:
+
+- The merger is added as a bypass actor to the `main-merge` ruleset, in pull request mode only, and `main-merge` keeps refusing the agent token.
+- The `main` ruleset (changes only through a pull request) stays without bypass, and requires code owner review. `CODEOWNERS` names only people: the director, for every path of the director class that paths can express. Neither the merger nor an agent's approval satisfies it, so for those paths GitHub enforces the director class even if the dispatcher computes it wrong. A new push dismisses the director's approval.
+
+When the lead calls `dispatch_merge`, the dispatcher:
+
+1. refuses a pull request whose base is not the default branch;
+2. computes the class and checks the evidence (10.3, 10.4);
+3. requires the head to contain the current tip of the default branch, so that what was verified is what lands;
+4. merges with the expected head SHA, one merge at a time, after checking again that the default branch has not moved; if it has, it starts over;
+5. or hands the pull request to the director: it labels it and comments, as the merger App, the class, the reasons, the evidence and the head SHA they are about. When the head moves, it removes the label and marks the comment stale.
+
+Every decision, merged or not, goes into the journal.
 
 ### 10.7 Starting in shadow mode, then sampling
 
-- **Shadow mode first.** The policy's `auto_merge` lists the classes the dispatcher may merge on its own; it starts empty. Until then the dispatcher does everything but the merge: it comments what it would have done, and the director merges. The journal records both, so the agreement between the dispatcher and the director can be counted.
-- **Opening a class.** The director adds a class to `auto_merge` when the dispatcher has not called a change lower than the director would have, over the number of pull requests the policy names.
-- **Sampling.** Once a class is open, the dispatcher picks a share of its automatic merges, at random, for the director to read at the sprint review, tests included. A change that should have been of a stricter class tightens the policy (a path, a pattern, a story's risk), in a pull request of the director class.
+- **Shadow mode first.** The policy's `auto_merge` lists the classes the dispatcher may merge on its own; it starts empty. Until then the dispatcher does everything but the merge: it comments its class and what it would have done, and the director merges.
+- **Counting agreement without extra work.** The director labels only a disagreement (`class:too-low` or `class:too-high`); a pull request merged without such a label counts as agreement. The journal keeps both.
+- **Opening a class.** The director adds a class to `auto_merge` when no pull request in it was labelled `class:too-low` over the number of pull requests the policy names.
+- **Sampling.** Once a class is open, the dispatcher draws a share of its automatic merges at random from the journal, for the director to read at the sprint review, tests included. A change that should have been of a stricter class tightens the policy (a path, a pattern, a story's risk), in a pull request of the director class.
 
 ### 10.8 What this does not remove
 
 - A change that the rules and every model all place too low merges. Shadow mode measures how often; sampling finds it afterwards; the prelive environment and its tests stand between it and users.
-- In the live phase the gate suites are the main protection, and agents write them too. What keeps them honest: the test writer and the implementer run on different models, the tests come from acceptance criteria the director approved, fail-first is checked by the dispatcher, a change that weakens a gate test goes to the director, and sampling reads tests as well as code.
-- The dispatcher runs as the director on the Mac and now holds a key that can merge. Its code and settings are of the director class, and the merger App can do nothing else: no administration, no workflows, no secrets.
+- In the live phase the gate suites are the main protection, and agents write them too. What keeps them honest: the test writer and the implementer run on different harnesses, the tests come from acceptance criteria the director approved, fail-first is checked by the dispatcher per test case, a change to a gate test or the test infrastructure goes to the director, and sampling reads tests as well as code.
+- While a run is going, the lead can push to the same branch, and GitHub shows both as the same bot. The provenance check catches a commit the run did not leave at its end, but not one the run built on. The lead is a model too, and section 7 limits what it may decide.
+- Between the dispatcher's last check and GitHub's merge, the director can merge something else by hand. The merge then lands on a default branch nobody verified with it; the next verification run of any pull request shows it.
+- The dispatcher runs as the director on the Mac and holds a key that can merge. Its code and settings are of the director class.
 
 ## 11. What this needs from agent-sandbox-kit
 
@@ -249,6 +273,11 @@ When the lead calls `dispatch_merge`, the dispatcher computes the class, checks 
 | A long-lived run that is ended explicitly, for the lead | Seen: an interactive `agentctl run` in a terminal window left open |
 | A run that executes fixed commands with no agent, for the verification run (section 10.4) | To do |
 | A token minted on the host for a second App, the merger, never passed to a sandbox | To do: the kit's token helper with a second key |
+| The merger App as a bypass actor of `main-merge` in pull request mode, on a repository of a personal account, with the agent token still refused | Not seen. If a personal repository does not offer Apps as bypass actors, the fallback is to move the repository to a free organisation |
+| The kit's suggested `main` ruleset requiring code owner review, with a `CODEOWNERS` that names only people | To do in the sandbox kit: its `main` ruleset does not require it today |
+| The merger App refused when a pull request changes `.github/workflows/` (it has no workflows permission) | Not seen; consistent with the director class either way |
+
+On the conductor's side, the challenger and verification run roles, `dispatch_merge`, the provenance records and a verdict with a commit and a class are to do.
 
 ## 12. Added only on evidence
 
@@ -257,7 +286,7 @@ When the lead calls `dispatch_merge`, the dispatcher computes the class, checks 
 | A deterministic scheduler that also decides the order of work | The lead repeatedly dispatches wrongly or loses track of state |
 | Push of worker questions into the lead's session (Claude Code channels) | Waiting up to a minute for the lead to see a question slows the work |
 | More than two workers at once | Model usage allows it and the director's review keeps up |
-| A separate App per role | GitHub itself must distinguish a role (the merger App, section 10.6, is not a role: it is the dispatcher's own) |
+| A separate App per role | GitHub itself must distinguish a role |
 
 ## 13. Decisions for the director
 
@@ -267,11 +296,10 @@ When the lead calls `dispatch_merge`, the dispatcher computes the class, checks 
 4. **Limits**: workers at once, runs per story and role. Recommended: two and three.
 5. **Paths**: as in section 8, or the project's own (formosan-serow keeps stories in `docs/specs/`). Recommended: configurable per project, defaulting to section 8.
 6. **Merging by risk (section 10)**: whether the dispatcher may merge at all, under the classes there. Recommended: yes, starting in shadow mode with `auto_merge` empty.
-7. **When a class opens**: after how many pull requests without the dispatcher placing a change lower than the director would have. Recommended: ten for Documentation and Standard, twenty for Strong evidence.
+7. **When a class opens**: after how many pull requests in it with no `class:too-low` label. Recommended: ten for Documentation and Standard, twenty for Strong evidence.
 8. **Sampling**: what share of automatic merges the director reads. Recommended: one in five, and at least two per sprint review.
-9. **A challenger on every Strong evidence change**, or once per sprint on the increment as formosan-serow does today. Recommended: on every such change; it is the price of not asking the director.
-10. **formosan-serow's deploy**: `deploy.sh` deploys the default branch, so before its live phase a merge must reach prelive first and promotion to live become a step of its own (section 10.5). Recommended: do this before the first real member. Until it is done, in the live phase the dispatcher merges only Documentation on its own (section 10.5).
-11. **The merger App** as a second App (recommended), or the director's own token on the dispatcher (simpler, but a token that can do everything the director can).
+9. **formosan-serow's deploy**: `deploy.sh` deploys the default branch, so before its live phase a merge must reach prelive first and promotion to live become a step of its own (section 10.5). Also, its build and deploy run on the Mac, which holds production credentials. Recommended: before the first real member, split the deploy and move the build into a sandbox. Until then, in the live phase the dispatcher merges only Documentation on its own, and deploy and build scripts are of the director class in either phase (section 10.5).
+10. **The merger App** as a second App (recommended); if a personal repository cannot give it a bypass, moving the repository to a free organisation; and only as a last resort, the director's own token on the dispatcher (a token that can do everything the director can).
 
 ## 14. Not in scope
 
