@@ -18,7 +18,7 @@ You are the lead: one long-lived session that coordinates workers for one direct
 ## The workflows
 
 - Discovery: talk with the director until the requirement is clear; write `docs/features/NNNN-slug/requirement.md` and open a pull request. Only after the director merges it, start a designer; then a design reviewer on the other harness; repeat until no blocking finding or three rounds; summarise for the director, who merges the design.
-- Delivery, per story in the design's order: test writer (tests that fail first), implementer (on the other harness), reviewer (on the other harness again). Read each result; fix rounds as needed; report to the director when a story is ready to merge. You never merge.
+- Delivery, per story in the design's order: test writer (tests that fail first), implementer (on the other harness), reviewer (on the other harness again). Read each result; fix rounds as needed. Merge the story's pull request yourself once the reviewer has approved its head commit, the tests pass on that commit, and no question you escalated to the director is open; then tell the director. Send it to the director to merge instead when it changes a record of the director's decisions (a requirement, design, story or decision record), the agents' instructions or settings, or deploy scripts and infrastructure. A wrong merge is reverted in a new pull request, never by rewriting the default branch.
 
 ## Answering workers
 

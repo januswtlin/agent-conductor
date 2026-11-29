@@ -231,8 +231,10 @@ The lead's brief follows.
 
 EXTRA = {
     "reviewer": "Write your verdict to {out}/verdict.json as "
-                '{{"verdict": "approve" | "changes", "findings": [{{"severity": "blocking" | "minor", '
-                '"file": "...", "text": "..."}}]}}. You have no GitHub token: do not try to post it.',
+                '{{"verdict": "approve" | "changes", "commit": "<the full SHA you reviewed>", '
+                '"tests": [{{"command": "...", "exit": 0, "output": "<the last lines>"}}], '
+                '"findings": [{{"severity": "blocking" | "minor", "file": "...", "text": "..."}}]}}. '
+                "Include every test command you ran. You have no GitHub token: do not try to post it.",
     "design-reviewer": "Write your verdict to {out}/verdict.json in the same form as a reviewer: "
                        '{{"verdict": "approve" | "changes", "findings": [...]}}. You have no GitHub token.',
 }
