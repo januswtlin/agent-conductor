@@ -4,7 +4,7 @@
 
 The dispatcher of [the design](../docs/design.md), section 5: an MCP server on the Mac that starts workers in fresh sandboxes for a lead running in a sandbox, enforces the rules the lead cannot bypass, and relays questions and answers. `dispatcher.py`, Python standard library only. `lead-guide.md` is what the lead reads at the start of a session (the `dispatch_guide` tool).
 
-Status: tested against a fake `agentctl` only. It needs the sandbox kit's `agentctl run` options `--prompt-file`, `--no-token`, `--mcp` and `--json`, which are not merged yet. A story or feature id must be a directory on the project's default branch. The dispatcher looks in a bare mirror of the GitHub origin that it keeps in its state directory, never in the project's own clone; the first lookup clones it and can take a minute. Not yet done: publishing a reviewer's verdict from the host with a header the agent cannot forge (design section 9); for now the lead reads the verdict with `dispatch_result`.
+Status: seen working on a Mac in two end-to-end runs: a designer, then a test writer, an implementer on Codex and a reviewer without a token, with questions answered and a verdict read back. A story or feature id must be a directory on the project's default branch. The dispatcher looks in a bare mirror of the GitHub origin that it keeps in its state directory, never in the project's own clone; the first lookup clones it and can take a minute. Not yet done: publishing a reviewer's verdict from the host with a header the agent cannot forge (design section 9); for now the lead reads the verdict with `dispatch_result`.
 
 ## How it fits together
 
@@ -31,17 +31,13 @@ sbx mcp add conductor-lead --command /usr/bin/python3 --args "-I,CONDUCTOR/dispa
 sbx mcp add conductor-worker --command /usr/bin/python3 --args "-I,CONDUCTOR/dispatcher/dispatcher.py,--role,worker,--project,REPO"
 ```
 
-Start the lead in tmux, so it outlives the terminal:
+Start the lead in a terminal window and leave the window open for as long as the lead should live; closing it ends the lead and removes its sandbox:
 
 ```bash
-tmux new -d -s lead "cd REPO && agentctl run --agent --mcp conductor-lead --label lead"
+cd REPO && agentctl run --agent --mcp conductor-lead --label lead
 ```
 
-```bash
-tmux attach -t lead
-```
-
-In the lead's Claude Code, run `/remote-control`, and ask it to read its guide with the `dispatch_guide` tool. Detach with Ctrl-B then D; from then on, talk to it from your phone.
+In the lead's Claude Code, run `/model opus` if you want the lead on Opus, then `/remote-control`, and ask it to read its guide with the `dispatch_guide` tool. From then on, talk to it from your phone.
 
 Options for the servers (add them to `--args`): `--harnesses claude,codex` (default both; with one, the separation rule cannot apply), `--max-workers 2`, `--max-runs 3`.
 
