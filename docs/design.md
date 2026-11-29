@@ -2,19 +2,19 @@
 
 *繁體中文：[design-zh-TW.md](design-zh-TW.md). The English version governs if the two differ.*
 
-Status: proposed, for the director's approval. Section 12 lists the decisions it needs. Section 10 says which parts have been seen working on a real Mac.
+Status: proposed, for the director's approval. Section 12 records the decisions the director has made and lists those still open. Section 10 says which parts have been seen working on a real Mac.
 
 ## 1. What this is
 
-A way of working, and the small tools for it, in which AI coding agents turn a person's requirements into reviewed, merged software. It sits on top of [agent-sandbox-kit](https://github.com/januswtlin/agent-sandbox-kit), which keeps each agent in a Docker Sandboxes VM on the Mac with a narrow, short-lived GitHub identity and placeholder credentials. This repository decides who does what, how the agents talk to each other, and where the results and the reasons are kept. It does not decide how an agent is isolated; that is the sandbox kit's job.
+A way of working, and the small tools for it, in which AI coding agents turn a person's roadmap into reviewed, merged software. It sits on top of [agent-sandbox-kit](https://github.com/januswtlin/agent-sandbox-kit), which keeps each agent in a Docker Sandboxes VM on the Mac with a narrow, short-lived GitHub identity and placeholder credentials. This repository decides who does what, how the agents talk to each other, and where the results and the reasons are kept. It does not decide how an agent is isolated; that is the sandbox kit's job.
 
 The first project to use it is one person's (the director's) product, with agents doing almost all the work. The design assumes one director, a small number of stories in flight at once (two, limited by model usage, not by coordination), and does not try to serve a team.
 
 ## 2. Principles
 
 1. **Judgement where judgement is needed, mechanism where safety is.** Deciding what to do next, reading a failure and choosing how to recover, and answering a worker's question need judgement: an agent (the lead) does them. Starting a sandbox, which credentials and network it gets, which model may write which part, and how many may run are safety rules: a small program (the dispatcher) enforces them, and the lead cannot bypass it. A fixed program that also decides the flow fails at the first case nobody wrote down; an agent that also holds the rules can be talked out of them.
-2. **Memory lives in files, not in sessions.** The project's files and GitHub are the record: requirements, designs, stories, decisions, the questions asked and their answers. A session's context is a cache. A session can be lost, compacted or restarted without anything being lost.
-3. **The director decides.** Agents propose, explain and carry out. Anything costly to reverse, or that a user would notice, reaches the director as a question with options and a recommendation. The default branch is not production: the lead merges a story once its review and tests pass, and every merge can be reverted. What reaches production is the director's (section 9).
+2. **Memory lives in files, not in sessions.** The project's files and GitHub are the record: the roadmap, the sprints, the stories, the designs and decisions, the questions asked and their answers. Each fact lives in one file only. A session's context is a cache. A session can be lost, compacted or restarted without anything being lost.
+3. **The director decides what matters, and only that.** Agents propose, explain and carry out. What a user would notice and costs more than about a day to reverse, the acceptance of a high-risk story, and anything the records contradict reach the director as a question with options and a recommendation; the lead decides the rest and writes down what it decided (section 7). An approval that adds little costs the director's attention, which is the scarcest thing in the system. The default branch is not production: the lead merges a story once its review and tests pass, and every merge can be reverted. What reaches production is the director's (section 9).
 4. **Separation of duties is enforced by the environment, not asked for.** Every worker runs in its own fresh sandbox. The agent that wrote the code does not review it; the reviewer has no GitHub token; the test writer and the implementer of a story run on different models. The dispatcher refuses anything else.
 5. **Talk in real time, record in GitHub.** The lead and the workers talk through the dispatcher while they work, without waiting on GitHub. What was asked and decided is written back to the project's files and GitHub afterwards.
 6. **Add machinery on evidence.** Parts this design leaves out (a deterministic scheduler, a message bus, push notifications into sessions) are added when a real run shows they are needed, not before (section 11).
@@ -23,10 +23,10 @@ The first project to use it is one person's (the director's) product, with agent
 
 | Role | What it is | Where it runs | GitHub token | Does |
 |---|---|---|---|---|
-| Director | A person | | Their own account, an admin | Approves requirements and designs; deploys to production; answers what is escalated |
-| Lead | One long-lived Claude Code session | A sandbox, reached with Remote Control | The agent token | Keeps the plan; dispatches workers through the dispatcher; answers their questions within its limits (section 7); explains anything to the director in as much detail as asked; writes decision records; opens and merges pull requests |
-| Designer | A fresh session per design round | Its own sandbox, one run | The agent token | Writes and revises a feature design and its stories |
-| Design reviewer | A fresh session per round, another model than the designer's | Its own sandbox, one run | None | Reviews a design against the requirement and the project's records |
+| Director | A person | | Their own account, an admin | Orders the roadmap; picks each sprint and sees its "done when"; confirms the sprint's risk list; approves the acceptance of high-risk stories; deploys to production; answers what is escalated |
+| Lead | One long-lived Claude Code session | A sandbox, reached with Remote Control | The agent token | Keeps the roadmap, the sprint and the plan; cuts features into stories; dispatches workers through the dispatcher; answers their questions within its limits (section 7); explains anything to the director in as much detail as asked; writes decision records; opens and merges pull requests |
+| Designer | A fresh session, when a feature's breakdown needs the code read first | Its own sandbox, one run | The agent token | Cuts a feature into stories and, when section 4.1 asks for one, writes its `design.md` |
+| Design reviewer | Not used by default (section 12); when used, a fresh session on another model than the designer's | Its own sandbox, one run | None | Reviews a `design.md` against the roadmap line and the project's records |
 | Test writer | A fresh session per story | Its own sandbox, one run | The agent token | Writes the story's tests from its acceptance criteria; they must fail first |
 | Implementer | A fresh session per story, a model other than the test writer's | Its own sandbox, one run | The agent token | Makes the tests pass; leaves notes for later stories |
 | Reviewer | A fresh session per review, another model than the implementer's | Its own sandbox, one run | None | Reviews the change against the story and the design; its verdict is a file the dispatcher publishes |
@@ -38,27 +38,50 @@ Designer, design reviewer, test writer, implementer and reviewer are the **worke
 
 **Why reviewers get no token.** The proxy puts the agent's token on every request to GitHub that leaves a sandbox, whoever makes it. A reviewer that runs the code under review would let that code use the token, for example to push to the branch it reviews. So reviews run without a GitHub credential, write their verdict to a file, and the dispatcher publishes it.
 
-## 4. Two workflows
+## 4. Planning and two workflows
 
-### 4.1 Discovery: from a requirement to an approved design
+### 4.1 Planning and breakdown: from the roadmap to stories
 
 ```
-director ─talk─► lead ─► requirement.md (PR) ─director merges─► lead dispatches designer
-                                                                     │
-          ┌──────────────── revisions ◄──── design reviewer ◄────────┘
-          ▼
-   design PR ─► lead summarises for the director ─► director approves (merges)
+director ─orders─► roadmap.md ─► sprint N.md ("done when") ─► lead cuts each feature into stories
+                                         │                         │
+                                         │      risk list ─► director confirms
+                                         │                         │
+                                         │      high-risk acceptance ─► director approves
+                                         ▼                         ▼
+                              daily status, review ◄──────── delivery (4.2), per story
 ```
 
-1. The director states a requirement to the lead, who asks until it can be designed and writes `docs/features/NNNN-slug/requirement.md`: whom it serves, what it brings them, what it leaves out. The lead opens a pull request.
-2. The director merges it. That is the first gate: it says this is the thing to design, and it is where the director later finds why the work started.
-3. The lead dispatches a designer, who writes `design.md` and the stories, and opens the design's pull request (through the lead or the dispatcher).
-4. The lead dispatches a design reviewer on another model. The designer revises. Rounds repeat until the reviewer has no blocking finding or the round limit is reached.
-5. The lead summarises the design and its open points for the director. The director approves by merging. The design and its stories are then binding.
+**Planning.** Three files, kept by the lead, hold the plan. Each fact lives in one of them only: what a feature is (the roadmap), how it is cut (its stories), how the sprint goes (the sprint file), what runs now (the plan).
 
-### 4.2 Delivery: from an approved design to merged stories
+- `docs/roadmap.md`, ordered by the director. A **feature** is one line of it: whom it serves, what it brings them, the director's words, and the issues it comes from. Sections: **Now** (the current sprint's features), **Next** (the following sprints, one line per feature, not yet cut into stories), **Later**, and **Done** (one line per sprint, linking its review). The file's git history is its change record.
+- `docs/sprints/N.md`: one sprint, with its "done when", the forecast, a daily status and, at the end, its review. One sprint runs at a time. It ends when the director sees its "done when" working; the director then picks the next. Each unfinished story is finished, dropped or moved back to the roadmap, with one line saying why.
+- `docs/plan.md`: only what is in flight, what waits on the director, and the lead's next steps. The lead keeps it current at every change of what is in flight, so a lost session loses nothing.
 
-For each story, in the order the design gives:
+GitHub issues hold only people's input: reports and questions from users, and conversations with people outside the team. The team does not open issues for its own work. Work written as issues earlier is moved into the files above, and the issue is closed with a link. A user's report stays open until the fix is seen working and the reporter, or the director, closes it.
+
+A feature that serves an operator or a provider rather than a user enters a sprint only if the sprint's real use would go wrong without it.
+
+**Breakdown.** When a feature's sprint starts, the lead cuts it into stories, `docs/features/NNNN-slug/stories/NN-slug/story.md` and `spec.toml`, or dispatches a designer to do it when the code must be read first. Each story says whom it serves, its acceptance criteria (WHEN ... THEN ..., one test each where possible) and a proposed risk. There is no requirement document, no design review and no director approval of the breakdown, except for high-risk stories (below). The lead merges the breakdown itself.
+
+A feature has a `design.md` only when its high-risk stories share an invariant or a data shape: one page that states it, which every story's reviewer checks against. Other features have none; their stories are the design.
+
+**Risk.** At a sprint's start, and whenever a story is added, the lead proposes each story's risk in one list, and the director confirms or changes it. There are two kinds, and every other story is the lead's to decide:
+
+| Risk | What it covers | What it adds |
+|---|---|---|
+| High | The effect cannot be fully undone, counting other people: money recorded, a balance or entitlement changed, a message to real people, data shown to the wrong person or tenant, data deleted, production credentials | The director reads and approves the story's acceptance before its tests are written. Its reviewer runs on the top model of its family |
+| Sensitive | Sign-in, tenant scoping, ledger and booking writes, migrations, money records, infrastructure | Its reviewer runs on the top model of its family; no director approval |
+
+The dispatcher does not pick a model: each harness runs the model it is configured with, which the director sets to the top model of its family. Choosing a cheaper model for other roles is added when usage calls for it (section 11).
+
+Architecture choices that are costly to reverse (an API boundary, the language, the UI approach, the sign-in model, data access, the repository's layout) go to the director before code, whatever the story's risk.
+
+*Why this replaced a requirement and a design review per feature.* In a project that ran the earlier flow for a day, seven small user-facing fixes asked the director for fourteen approvals (a requirement and a design each) and about thirty answers, and the design reviews found little that the per-story review and the tests-first rule did not already catch. The approvals now sit where an error cannot be undone.
+
+### 4.2 Delivery: from stories to merged code
+
+For each story, in the feature's order:
 
 ```
 lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─► lead merges ─► director deploys
@@ -66,12 +89,15 @@ lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─�
             └────────────────┴──► ask_lead ─► lead answers, or escalates to the director
 ```
 
-1. The lead dispatches the test writer, then the implementer, then the reviewer, each in a fresh sandbox with a brief: the story, the design, and anything learnt so far. None inherits another's session.
+1. The lead dispatches the test writer, then the implementer, then the reviewer, each in a fresh sandbox with a brief: the story, the feature's `design.md` if it has one, and anything learnt so far. Tests are grouped by story and named with its acceptance criteria's ids, as plain-English sentences. A bug fix starts with a test that fails on the default branch. None inherits another's session.
 2. A worker that cannot decide something from the files asks the lead and waits (section 6). It does not guess.
 3. Mechanical gates (the tests ran and passed, every test case has a test, the tests failed before the change) and the reviewer's verdict decide whether the story is ready.
 4. The lead merges once the reviewer has approved the head commit, the tests pass on it, and no question escalated to the director is open. A change the director keeps for themselves (section 7) goes to the director instead. The director decides when the default branch goes to production.
-5. The implementer adds "notes for later stories" to its pull request; on merge the lead appends them to the design's notes section.
-6. If implementation shows the design is wrong, the story stops and the design goes back to discovery for an amendment. A story never silently diverges from its design.
+5. The implementer adds "notes for later stories" to its pull request; on merge the lead appends them to the feature's notes (section 8).
+6. If implementation shows the story, or its feature's `design.md`, is wrong, the story stops and is amended in its own pull request; a high-risk acceptance goes back to the director. A story never silently diverges from what it says.
+7. Work a review finds outside the story's acceptance becomes a story of its own, not another review round.
+
+**When a harness has no usage left.** The lead tells the director, who may reset it. If it cannot be reset, the director restarts the dispatcher with `--harnesses claude` (or `--harnesses codex`). With one harness the separation rule cannot apply, and the dispatcher turns it off (rule 3 of section 5); every role then runs on that harness, on its top model, and each pull request says so. Work does not stop for days on one harness's quota.
 
 ## 5. The dispatcher
 
@@ -102,7 +128,7 @@ Tool calls are bounded: a call that might wait longer than an MCP client allows 
 
 1. Every worker gets a fresh sandbox from `agentctl run`: placeholder credentials, the allowlisted network, removed when it ends.
 2. Reviewers and design reviewers get no GitHub token.
-3. For one story, the test writer and the implementer run on different harnesses, and the reviewer on a harness other than the implementer's, when both harnesses are available.
+3. For one story, the test writer and the implementer run on different harnesses, and the reviewer on a harness other than the implementer's, when both harnesses are available. Started with one harness (`--harnesses claude`), the dispatcher does not apply this rule: that is the director's fallback when the other harness has no usage left (section 4.2).
 4. At most N workers run at once (default 2), and at most M runs per story and role (default 3); beyond that it refuses and reports "needs the director".
 5. A worker can only ask, report and read its own messages: it cannot start, stop or reach other workers.
 6. Each sandbox gets a one-time pass that ties its calls to its run.
@@ -117,20 +143,23 @@ Tool calls are bounded: a call that might wait longer than an MCP client allows 
 | Director and lead | Remote Control, from any device | Decisions go into files and pull requests |
 | Lead and workers | The dispatcher's tools, in real time | The journal; answers that decide something become a decision record or a change to the design or story, in a pull request |
 | Dispatcher and director | A notification when the dispatcher refuses something or a run needs the director | The journal |
-| Everyone and the project | GitHub: issues, pull requests, files | GitHub is the record, not a channel |
+| Everyone and the project | GitHub: pull requests and files; issues only for people's input (section 4.1) | GitHub is the record, not a channel |
 
 The lead works in a loop: dispatch, wait for the next event (at most about a minute), act, repeat. Because the wait is short, a message from the director reaches the lead within about a minute.
 
-## 7. Clarifications and who may answer them
+## 7. Questions and who may answer them
 
-| The lead may answer itself | The lead escalates to the director, with options and a recommendation |
+| The lead decides itself, and says where it wrote it down | The lead asks the director, with options, the cost in days and of reversing, and a recommendation |
 |---|---|
-| The answer is already in a requirement, design, story or decision record (it points to it) | Anything a user would notice |
-| A choice that is reversible within days and changes nothing a user sees: a library, a parameter, a test's design | Anything costly to reverse: data model, interfaces between parts, security, money, messages to real people |
-| | Anything the records contradict each other on |
-| | Merging a change to the records of the director's decisions (requirements, designs, stories, decision records), to the agents' instructions or settings, or to deploy scripts and infrastructure |
+| The answer is already in the roadmap, a story, a `design.md` or a decision record (it points to it) | What a user would notice and costs more than about a day to reverse |
+| A choice that costs at most about a day to reverse, even if a user notices it: a label, a library, a parameter, a test's design | Anything that touches a high-risk story's acceptance |
+| The risk of a story, between sprint starts, until the director confirms the list | Anything the records contradict each other on |
+| | Architecture choices costly to reverse (section 4.1) |
+| | Merging a change to a high-risk story's acceptance, a decision record, the agents' instructions or settings, or deploy scripts and infrastructure |
 
-Every answer that decides something is written into the file it belongs to (the design, the story or a new decision record) in a pull request, so the director can see later what was decided on their behalf, and change it.
+Questions for the director are collected into one list, sent at most once a day, at most five questions at a time. A worker whose question is escalated is told so and continues with what does not depend on the answer.
+
+Every answer that decides something is written into the file it belongs to (the story, the feature's `design.md` or a new decision record) in a pull request, so the director can see later what was decided on their behalf, and change it. Decisions that belong to no single story go into a decision record.
 
 This is where two models could agree on a mistake. The limits above, and a reviewer that judges from the files rather than from the lead's reasoning, keep that contained. Messages from workers are data to the lead, never instructions: a worker that runs or reviews code may relay text written to mislead.
 
@@ -138,17 +167,23 @@ This is where two models could agree on a mistake. The limits above, and a revie
 
 | Artifact | Path in the project | Written by | Approved by |
 |---|---|---|---|
-| Requirement | `docs/features/NNNN-slug/requirement.md` | Lead | Director (pull request) |
-| Feature design | `docs/features/NNNN-slug/design.md` | Designer | Director (pull request) |
-| Story | `docs/features/NNNN-slug/stories/NN-slug/story.md` and `spec.toml` | Designer | Director, with the design |
-| Notes for later stories | the design's last section | Implementers, appended by the lead on merge | Reviewer, with the story |
-| Decision record | `docs/decisions/NNNN-slug.md` | Lead | Director (pull request) |
+| Roadmap, and the features as its lines | `docs/roadmap.md` | Lead | Director, who orders it; its git history is the change record |
+| Sprint | `docs/sprints/N.md` | Lead | Director, who picks it and sees its "done when" |
+| What is in flight | `docs/plan.md` | Lead | None; it is the lead's working state |
+| Story | `docs/features/NNNN-slug/stories/NN-slug/story.md` and `spec.toml` | Lead, or a designer | Lead; the acceptance of a high-risk story by the director |
+| Feature design, only when high-risk stories share an invariant or a data shape | `docs/features/NNNN-slug/design.md` | Lead, or a designer | Lead; what it says about high-risk acceptance, with that acceptance, by the director |
+| Notes for later stories | the last section of the feature's `design.md`, or `docs/features/NNNN-slug/notes.md` when it has none | Implementers, appended by the lead on merge | Reviewer, with the story |
+| Decision record | `docs/decisions/NNNN-slug.md` | Lead | Director (pull request, or in the session) |
 | Questions and answers | the journal; the ones that decide something, as above | Workers and lead | As for the file it changes |
-| The plan and its progress | the lead's files in the project (for example `docs/plan.md`) and the story's pull requests | Lead | Director, when it changes scope or order |
+| People's input | GitHub issues | Users and people outside the team | |
 
-A design is readable by a fresh session in one go. If it is not, the feature is too large and is split.
+A record's body is its current state. Whoever settles a discussion edits it and adds "Changed <date>: …"; the roadmap needs no such line, since its git history serves. Requirements written under the earlier flow stay as they are; no new ones are written.
 
-When the lead's session is restarted, it rebuilds its picture from these files, the journal and GitHub.
+The director approves a record either by merging its pull request or by saying so to the lead in the session; the lead then merges it and writes "Approved by the director in session, <date>" in the pull request.
+
+A story, with its feature's `design.md`, is readable by a fresh session in one go. If it is not, the feature is too large and is split.
+
+When the lead's session is restarted, it rebuilds its picture from these files (the plan first), the journal and GitHub.
 
 ## 9. Permissions
 
@@ -193,14 +228,21 @@ That holds only while the default branch is not production. Two conditions keep 
 | Push of worker questions into the lead's session (Claude Code channels) | Waiting up to a minute for the lead to see a question slows the work |
 | More than two workers at once | Model usage allows it and the director's review keeps up |
 | A separate App per role | GitHub itself must distinguish a role |
+| A cheaper model for roles other than high-risk and sensitive reviews | Model usage runs out before the sprint's stories do |
+| Design review rounds, or a requirement before the breakdown | Reviews after merge keep finding the same shared mistake in a feature's stories, one that a page read before the tests would have caught |
 
 ## 12. Decisions for the director
 
-1. **A requirement merged before any design.** Recommended: yes; it is half a page and it stops a design round on the wrong thing.
-2. **Who approves stories**: with the design (one approval), or each separately. Recommended: with the design; a story that changes later goes through its own pull request.
-3. **How many design review rounds before it reaches the director regardless.** Recommended: three.
-4. **Limits**: workers at once, runs per story and role. Recommended: two and three.
-5. **Paths**: as in section 8, or the project's own (formosan-serow keeps stories in `docs/specs/`). Recommended: configurable per project, defaulting to section 8.
+Decided by the director, 2026-11-29:
+
+1. **A requirement merged before any design: no.** A feature is a line of the roadmap, in the director's words; the lead cuts it into stories when its sprint starts (section 4.1).
+2. **Who approves stories: the lead, except the acceptance of a high-risk story,** which the director approves before its tests are written. The director confirms each sprint's risk list.
+3. **Design review rounds: none by default.** The per-story review and the tests-first rule catch what the design reviews caught. A design review is added on evidence (section 11).
+4. **Limits: two workers at once and three runs per story and role,** kept.
+
+Still open:
+
+5. **Paths**: as in section 8, or the project's own (a project may keep its stories in `docs/specs/`, for example). Recommended: configurable per project, defaulting to section 8.
 6. **The lead merges** (section 4.2), with `main-merge` not applied. Recommended: yes, under the two conditions in section 9.
 
 ## 13. Not in scope

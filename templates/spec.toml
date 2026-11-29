@@ -4,8 +4,11 @@ id = "NNNN-NN"          # feature id and story number
 slug = "short-name"     # the branch will be story/NNNN-NN-short-name
 title = ""
 
-priority = 100          # lower runs earlier; the design's story order
-risk = "T1"             # T2 for sign-in, money, migrations, infrastructure
+priority = 100          # lower runs earlier; the feature's story order
+risk = "normal"         # high: cannot be fully undone (money, balances, messages to real people,
+                        #   data shown to the wrong person, data deleted, production credentials)
+                        # sensitive: sign-in, tenant scoping, ledger writes, migrations, infrastructure
+                        # proposed by the lead, confirmed by the director at the sprint's start
 depends_on = []         # story ids that must be merged first
 touches = []            # modules and shared resources, specific enough that two stories
                         # that may run side by side do not share one by accident

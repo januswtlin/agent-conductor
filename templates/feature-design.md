@@ -1,28 +1,15 @@
-# NNNN Feature title
+# NNNN Feature title: design
 
-<!-- Copy to docs/features/NNNN-slug/design.md. Written by the designer, reviewed in rounds,
-approved by the director in its pull request. Its reader is a fresh agent session that knows
-nothing else about the project: write so that it can build any of the stories below without
-guessing, and without rediscovering an option that was already rejected. Keep it short enough
-to read in one go with the code it points to; if it is not, split the feature. -->
+<!-- Optional. Copy to docs/features/NNNN-slug/design.md only when the feature's high-risk
+stories share an invariant or a data shape; most features have none, and their stories are the
+design. One page, written by the lead or a designer during the breakdown and merged by the lead;
+what it says about a high-risk story's acceptance is approved by the director with that
+acceptance. No design review by default. Every story's reviewer checks the change against it.
+Its reader is a fresh agent session: write so that it can build any story below without guessing,
+and without rediscovering an option that was already rejected. -->
 
-Status: draft | in review | approved (date, pull request)
-
-## Requirement
-
-See [requirement.md](requirement.md), approved by the director before this design began. Restate here only what the design depends on.
-
-## Decisions
-
-Each decision with the reason for it.
-
-- **D1** ___. Because ___.
-
-## Rejected options
-
-What was considered and not chosen, and why, so that no later session proposes it again as new.
-
-- ___: rejected because ___.
+Feature: the roadmap line, [docs/roadmap.md](../../roadmap.md)
+Stories it covers: NNNN-01, NNNN-02
 
 ## Invariants
 
@@ -31,23 +18,22 @@ person, rules about money, limits. Each a sentence a reviewer can check against 
 
 - ___
 
-## Shape of the change
+## Shared data shape
 
-Modules, files, data model and interfaces: their exact shapes where stories depend on them.
+The tables, records or interfaces the stories depend on, in their exact shapes.
 
-## Stories
+## Decisions
 
-The order in which they are built, each with what it delivers and what it touches.
+Each decision with the reason for it, and the options rejected, so that no later session proposes
+one again as new.
 
-| # | Story | Delivers | Depends on | Touches |
-|---|---|---|---|---|
-| 01 | ___ | ___ | | ___ |
-
-## Open questions
-
-Questions this design could not answer, with options and a recommendation. A design is approved
-only when this section is empty or every remaining question is marked "deferred" with a reason.
+- **D1** ___. Because ___. Rejected: ___, because ___.
 
 ## Notes for later stories
 
 Appended when each story merges: what its implementer found that the next one should know.
+(A feature without a design.md keeps these in docs/features/NNNN-slug/notes.md.)
+
+## Changes
+
+- Changed <date>: what changed and why.
