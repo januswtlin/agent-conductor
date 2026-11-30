@@ -2,8 +2,8 @@
 
 <!-- Copy to docs/roadmap.md. Kept by the lead, ordered by the director. A feature is one line:
 whom it serves, what it brings them, the director's words, the issues it comes from. Nothing
-else lives here: how a feature is cut is in its stories, how the sprint goes is in its sprint
-file, what runs now is in docs/plan.md. The file's git history is its change record, so it
+else lives here: how a feature is cut is in its story files under docs/stories/, how the
+sprint goes and what runs now is in its sprint file. The file's git history is its change record, so it
 carries no "Changed" lines. A project may keep this file in the director's language. -->
 
 ## Now
