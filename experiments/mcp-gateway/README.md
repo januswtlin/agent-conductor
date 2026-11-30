@@ -2,7 +2,9 @@
 
 *繁體中文：[README-zh-TW.md](README-zh-TW.md). The English version governs if the two differ.*
 
-A throwaway experiment, not part of the design yet. It tests one question: can an agent inside a Docker Sandboxes VM call a program on the Mac through the sbx MCP gateway, and through it start another sandbox? If it can, a lead that runs in a sandbox can dispatch workers without leaving its sandbox.
+**Concluded.** Seen working on the Mac: an agent in a sandbox called this server through the gateway, and it started another sandbox (design, section 10). The dispatcher in `dispatcher/` is built on it. What follows is kept as the record of the experiment.
+
+A throwaway experiment. It tests one question: can an agent inside a Docker Sandboxes VM call a program on the Mac through the sbx MCP gateway, and through it start another sandbox? If it can, a lead that runs in a sandbox can dispatch workers without leaving its sandbox.
 
 `dispatch_probe.py` is a stdio MCP server with two tools. `ping` echoes a message with the host's time. `run_check` runs `agentctl check` in one repository fixed when the server is registered. The gateway runs the server on the Mac, outside every sandbox, with your permissions, so no argument from the caller reaches a command line. Each call is logged to `dispatch_probe.log` next to the script.
 
