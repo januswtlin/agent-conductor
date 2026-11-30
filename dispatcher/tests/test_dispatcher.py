@@ -20,6 +20,11 @@ FAKE_AGENTCTL = r"""#!/usr/bin/env python3
 import json, os, sys, time, pathlib
 args = sys.argv[1:]
 log = pathlib.Path(os.environ["FAKE_LOG"]); log.open("a").write(json.dumps(args) + "\n")
+import subprocess
+git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True).stdout.strip()
+pathlib.Path(os.environ["FAKE_WHERE"]).open("a").write(json.dumps({
+    "cwd": os.getcwd(), "head": git("rev-parse", "HEAD"), "origin": git("remote", "get-url", "origin"),
+    "pull": git("rev-parse", "--verify", "-q", "refs/pull/7/head"), "status": git("status", "--porcelain")}) + "\n")
 prompt = pathlib.Path(args[args.index("--prompt-file") + 1]).read_text()
 time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
 out = pathlib.Path(os.environ["FAKE_OUT"]) / args[args.index("--label") + 1]
@@ -34,16 +39,46 @@ sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
 
 
+GIT_ENV = dict(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+
+
+def git(*args):
+    return subprocess.run(["git", *map(str, args)], check=True, capture_output=True, text=True,
+                          env=dict(os.environ, **GIT_ENV)).stdout.strip()
+
+
+def commit(repo, path, text="x\n"):
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text(text)
+    git("-C", repo, "add", "-A")
+    git("-C", repo, "commit", "-q", "-m", path)
+    return git("-C", repo, "rev-parse", "HEAD")
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.agentctl = self.tmp / "agentctl"
         self.agentctl.write_text(FAKE_AGENTCTL)
         self.agentctl.chmod(0o755)
+        # GitHub, played by a local repository with a pull request's head; the director's
+        # clone, whose origin is the GitHub URL; and the dispatcher's mirror, made from the
+        # local repository so that fetching it never reaches the network.
+        self.upstream = self.tmp / "upstream"
+        git("init", "-q", "-b", "main", self.upstream)
+        self.main_commit = commit(self.upstream, "README.md")
+        git("-C", self.upstream, "checkout", "-q", "-b", "story/7")
+        self.pull_commit = commit(self.upstream, "feature.txt")
+        git("-C", self.upstream, "update-ref", "refs/pull/7/head", self.pull_commit)
+        git("-C", self.upstream, "checkout", "-q", "main")
         self.project = self.tmp / "repo"
-        self.project.mkdir()
+        git("init", "-q", "-b", "old", self.project)
+        git("-C", self.project, "remote", "add", "origin", "git@github.com:o/r.git")
+        (self.tmp / "state").mkdir()
+        git("clone", "--mirror", "-q", self.upstream, self.tmp / "state" / "mirror.git")
         xdg = self.tmp / "xdg"
-        os.environ.update(FAKE_LOG=str(self.tmp / "calls.log"), XDG_STATE_HOME=str(xdg),
+        os.environ.update(FAKE_LOG=str(self.tmp / "calls.log"), FAKE_WHERE=str(self.tmp / "where.log"),
+                          XDG_STATE_HOME=str(xdg),
                           FAKE_OUT=str(xdg / "agent-sandbox-kit" / "logs" / "o" / "r"),
                           FAKE_SLEEP="0", FAKE_EXIT="0", FAKE_LAST="")
         self.state = d.State(self.tmp / "state")
@@ -58,6 +93,10 @@ class Base(unittest.TestCase):
     @staticmethod
     def idle_spawn(run):
         return None                 # records the run but starts nothing
+
+    def where(self):
+        path = self.tmp / "where.log"
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
 
     def calls(self):
         path = self.tmp / "calls.log"
@@ -96,21 +135,20 @@ class RuleTests(Base):
         disp.start("designer", "0001-booking", "claude", "x")
         with self.assertRaises(d.ToolError) as caught:
             disp.start("designer", "0001-bookingx", "claude", "x")
-        self.assertIn("no directory for story", str(caught.exception))
+        self.assertIn("no story or feature", str(caught.exception))
 
-    def test_story_directories_are_found_in_a_mirror_the_dispatcher_owns(self):
-        upstream = self.tmp / "upstream"
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                   GIT_COMMITTER_EMAIL="t@t")
-        subprocess.run(["git", "init", "-q", str(upstream)], check=True)
-        for path in ("docs/features/0001-booking/stories/01-sign-in", "docs/specs/0441-login"):
-            (upstream / path).mkdir(parents=True)
-            (upstream / path / "story.md").write_text("x\n")
-        subprocess.run(["git", "-C", str(upstream), "add", "."], check=True)
-        subprocess.run(["git", "-C", str(upstream), "commit", "-q", "-m", "x"], check=True, env=env)
+    def test_stories_and_features_are_found_in_a_mirror_the_dispatcher_owns(self):
+        upstream = self.tmp / "lookup"
+        git("init", "-q", "-b", "main", upstream)
+        for path in ("docs/stories/0003-02-join-tenant.md", "docs/designs/0003-invitations.md",
+                     "docs/features/0001-booking/stories/01-sign-in/story.md", "docs/specs/0441-login/x.md"):
+            (upstream / path).parent.mkdir(parents=True, exist_ok=True)
+            (upstream / path).write_text("x\n")
+        commit(upstream, "docs/roadmap.md", "## Next\n\n- **0004-search** For members: find things.\n")
         mirror = self.tmp / "mirror.git"
-        for story, found in (("0001-booking", True), ("01-sign-in", True), ("0441-login", True),
-                             ("sign-in", False), ("stories", False)):
+        for story, found in (("0003-02-join-tenant", True), ("0003-invitations", True), ("0004-search", True),
+                             ("0001-booking", True), ("01-sign-in", True), ("0441-login", True),
+                             ("0003-02", False), ("0004-sear", False), ("sign-in", False), ("stories", False)):
             with self.subTest(story=story):
                 self.assertEqual(d.git_story_exists(self.project, story, mirror, url=str(upstream)), found)
         self.assertTrue((mirror / "HEAD").exists())
@@ -119,6 +157,19 @@ class RuleTests(Base):
         (broken / "objects").mkdir(parents=True)
         self.assertTrue(d.git_story_exists(self.project, "0441-login", broken, url=str(upstream)))
         self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_a_runs_repository_is_the_default_branch_as_github_has_it_now(self):
+        mirror = self.tmp / "state" / "mirror.git"
+        newer = commit(self.upstream, "later.txt")            # merged after the mirror was made
+        dest = self.tmp / "checkouts" / "r1"
+        start = d.make_checkout(mirror, dest, "https://github.com/o/r.git")
+        self.assertEqual(start, {"commit": newer, "branch": "main"})
+        self.assertEqual(git("-C", dest, "rev-parse", "HEAD"), newer)
+        self.assertEqual(git("-C", dest, "rev-parse", "refs/pull/7/head"), self.pull_commit)
+        self.assertEqual(git("-C", dest, "remote", "get-url", "origin"), "https://github.com/o/r.git")
+        self.assertEqual(git("-C", dest, "status", "--porcelain"), "")
+        # The director's clone is neither read for code nor changed.
+        self.assertEqual(git("-C", self.project, "symbolic-ref", "--short", "HEAD"), "old")
 
     def test_only_a_plain_github_origin_is_used(self):
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)
@@ -360,6 +411,55 @@ class FlowTests(Base):
         self.assertEqual(result["result"]["agentctl"]["label"], f"designer-{run[1:7]}")
         self.assertNotIn("pass_sha256", result)
         self.assertEqual(self.calls()[0][:2], ["run", "claude"])
+
+    def test_a_worker_runs_in_a_repository_made_for_its_run_and_removed_after(self):
+        run = self.disp.start("reviewer", "f1", "codex", "review #7")["run"]
+        self.assertEqual(self.wait_status(run, ("done", "failed")), "done")
+        where = self.where()[0]
+        checkout = self.state.root / "checkouts" / run
+        self.assertEqual(Path(where["cwd"]).resolve(), checkout.resolve())
+        self.assertEqual(where["head"], self.main_commit)
+        self.assertEqual(where["origin"], "https://github.com/o/r.git")
+        self.assertEqual(where["pull"], self.pull_commit)
+        self.assertEqual(where["status"], "")
+        self.assertFalse(checkout.exists())
+        self.assertEqual(self.disp.result(run)["start"], {"commit": self.main_commit, "branch": "main"})
+        prompt = (self.state.root / "prompts" / f"{run}.txt").read_text()
+        self.assertIn(f"commit {self.main_commit} on main", prompt)
+        self.assertNotIn(d.START_MARK, prompt)
+        self.assertIn("git fetch /run/sandbox/source refs/pull/<number>/head", prompt)
+
+    def test_a_run_whose_repository_cannot_be_made_fails_and_says_why(self):
+        git("-C", self.project, "remote", "set-url", "origin", "/local/path")
+        run = self.disp.start("designer", "f1", "claude", "x")["run"]
+        self.assertEqual(self.wait_status(run, ("done", "failed")), "failed")
+        self.assertIn("could not make the run's repository", self.disp.result(run)["result"]["note"])
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.state.root / "checkouts" / run).exists())
+
+    def test_a_stop_while_the_repository_is_made_starts_no_worker(self):
+        def slow_checkout(dest):
+            time.sleep(1.5)
+            return {"commit": "c" * 40, "branch": "main"}
+        disp = self.make(spawn=self.idle_spawn, checkout=slow_checkout)
+        run = disp.start("designer", "f1", "claude", "x")["run"]
+        # As dispatch_stop marks it; its signal is left out, since this runner is the test itself.
+        stopper = threading.Timer(0.5, lambda: self.finish(run, "stopping"))
+        stopper.start()
+        disp.run_worker(run)
+        stopper.join()
+        self.assertEqual(self.state.get_run(run)["status"], "stopped")
+        self.assertEqual(self.calls(), [])
+
+    def test_only_the_roles_that_run_tests_are_told_to_refresh_apt(self):
+        disp = self.make(spawn=self.idle_spawn)
+        for role, told in (("test-writer", True), ("implementer", True), ("reviewer", True),
+                           ("designer", False), ("design-reviewer", False)):
+            with self.subTest(role=role):
+                run = disp.start(role, f"s-{role}", "claude", "x")["run"]
+                self.finish(run)
+                prompt = (self.state.root / "prompts" / f"{run}.txt").read_text()
+                self.assertEqual("sudo apt-get update" in prompt, told)
 
     def test_events_are_read_after_a_sequence_number_and_never_lost(self):
         run = self.disp.start("designer", "f1", "claude", "x")["run"]

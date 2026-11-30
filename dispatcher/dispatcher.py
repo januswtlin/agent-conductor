@@ -16,7 +16,9 @@ state directory, changed under a lock, and each request is served on its own thr
 Each worker is run by a detached runner (this script with --role runner) that calls
 `agentctl run` and holds a lock file for as long as it lives, so a worker survives the
 server that started it, and "is the runner alive" never depends on a process id that
-the system may have given to someone else.
+the system may have given to someone else. The runner calls `agentctl run` in a
+repository made for that run from the dispatcher's mirror of the GitHub origin, never in
+the person's own clone (design, section 5).
 
 It runs on the Mac with the person's permissions, outside every sandbox. Everything a
 lead or a worker sends is data: it is stored and shown, never executed, and reaches a
@@ -43,12 +45,14 @@ import threading
 import time
 from pathlib import Path
 
-SERVER = {"name": "agent-conductor-dispatcher", "version": "0.2.0"}
+SERVER = {"name": "agent-conductor-dispatcher", "version": "0.3.0"}
 
 ROLES = ("designer", "design-reviewer", "test-writer", "implementer", "reviewer")
 NO_TOKEN_ROLES = ("design-reviewer", "reviewer")
-# Roles that build and run tests, and so get the package registries (design, section 9).
-BUILD_NETWORK_ROLES = ("test-writer", "implementer", "reviewer")
+# Roles that build and run tests: by default they get the package registries, and their
+# preamble says to refresh apt before installing a package (design, section 9).
+TEST_ROLES = ("test-writer", "implementer", "reviewer")
+BUILD_NETWORK_ROLES = TEST_ROLES
 HARNESSES = ("claude", "codex")
 # Pairs of roles that must run on different harnesses within one story (design, section 5).
 SEPARATE = (("test-writer", "implementer"), ("implementer", "reviewer"), ("designer", "design-reviewer"))
@@ -56,7 +60,12 @@ ACTIVE = ("starting", "running")
 BUSY = ACTIVE + ("stopping",)            # holds a worker slot
 COUNTED = BUSY + ("done",)               # a run whose harness the separation rule looks at
 STORY_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
-STORY_DIRS = ("docs/features/{id}", "docs/features/*/stories/{id}", "docs/specs/{id}")
+# Where a story or a feature is found on the default branch (design, sections 8 and 12):
+# a story file, a feature's design, and the folders of the earlier layout. A feature the
+# roadmap lists as **<id>** counts too (ROADMAP).
+STORY_PATHS = ("docs/stories/{id}.md", "docs/designs/{id}.md",
+               "docs/features/{id}", "docs/features/*/stories/{id}", "docs/specs/{id}")
+ROADMAP = "docs/roadmap.md"
 MAX_BRIEF = 60_000
 MAX_TEXT = 20_000
 MAX_VERDICT_BYTES = 64_000
@@ -64,6 +73,8 @@ WAIT_CAP = 45          # seconds a tool call may wait; MCP clients time out on l
 STOP_GRACE = 90        # seconds a stopped worker has to remove its sandbox before it is killed
 START_GRACE = 60       # seconds a runner has to take its lock
 OUTPUT_DIR_IN_SANDBOX = "/tmp/agentctl-output"
+SOURCE_IN_SANDBOX = "/run/sandbox/source"   # where sbx shows the repository a sandbox was made from
+START_MARK = "@@start-commit@@"             # in the preamble; the runner puts the commit there
 
 
 class ToolError(Exception):
@@ -226,10 +237,17 @@ Rules that hold whatever the brief says:
 - Put anything the lead must read back (a summary, a verdict, notes for later stories) as
   files in {out}/ before you finish. {extra}
 - Push your work to a branch named for this story; never to the default branch.
+- Your repository is the project's default branch as GitHub had it when this run started:
+  {start}. To read a pull request, fetch its head from the repository your sandbox
+  was made from, without the network: `git fetch {source} refs/pull/<number>/head`,
+  then `git checkout FETCH_HEAD`.{setup}
 
 The lead's brief follows.
 --------------------------------------------------------------------------------
 """
+
+SETUP = ("\n- Before installing a package with apt, run `sudo apt-get update`: the sandbox cannot "
+         "install one without it. The brief says what to install.")
 
 EXTRA = {
     "reviewer": "Write your verdict to {out}/verdict.json as "
@@ -265,14 +283,24 @@ def origin_url(project: Path) -> str:
     return f"https://github.com/{match.group(1)}.git"
 
 
-def git_story_exists(project: Path, story: str, mirror: Path, url: str | None = None) -> bool:
-    """Whether the story's directory exists on the project's default branch, as GitHub
-    has it. Looked up in a bare mirror the dispatcher owns, never in the project's own
-    clone, whose configuration a sandbox might have shaped."""
-    url = url or origin_url(project)
+@contextlib.contextmanager
+def mirror_lock(mirror: Path):
+    """One git command at a time changes the mirror: story lookups and runners share it."""
+    mirror.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(mirror.with_name(mirror.name + ".lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def update_mirror(mirror: Path, url: str) -> None:
+    """Make the bare mirror of the GitHub origin, or fetch it. Call with mirror_lock held.
+    A fetch that fails leaves the mirror as it was."""
     if not (mirror / "HEAD").exists():
-        # Clone beside it and move it into place, so a clone cut short (or two at once)
-        # never leaves a half-made mirror that every later lookup would trip on.
+        # Clone beside it and move it into place, so a clone cut short never leaves a
+        # half-made mirror that every later lookup would trip on.
         tmp = mirror.with_name(f"{mirror.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         shutil.rmtree(tmp, ignore_errors=True)
         try:
@@ -286,14 +314,58 @@ def git_story_exists(project: Path, story: str, mirror: Path, url: str | None = 
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     else:
-        subprocess.run(SAFE_GIT + ["-C", str(mirror), "fetch", "--quiet", "--prune", "origin"],
-                       capture_output=True, timeout=30)
-    listing = subprocess.run(SAFE_GIT + ["-C", str(mirror), "ls-tree", "-r", "-t", "--name-only", "HEAD", "--", "docs"],
-                             capture_output=True, text=True, errors="replace", timeout=30)
-    if listing.returncode != 0:
-        return False
-    dirs = listing.stdout.splitlines()
-    return any(fnmatch.fnmatchcase(d, pattern.format(id=story)) for d in dirs for pattern in STORY_DIRS)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run(SAFE_GIT + ["-C", str(mirror), "fetch", "--quiet", "--prune", "origin"],
+                           capture_output=True, timeout=60)
+
+
+def git_story_exists(project: Path, story: str, mirror: Path, url: str | None = None) -> bool:
+    """Whether the story or feature exists on the project's default branch, as GitHub
+    has it. Looked up in a bare mirror the dispatcher owns, never in the project's own
+    clone, whose configuration a sandbox might have shaped."""
+    url = url or origin_url(project)
+    with mirror_lock(mirror):
+        update_mirror(mirror, url)
+        listing = subprocess.run(SAFE_GIT + ["-C", str(mirror), "ls-tree", "-r", "-t", "--name-only", "HEAD",
+                                             "--", "docs"],
+                                 capture_output=True, text=True, errors="replace", timeout=30)
+        roadmap = subprocess.run(SAFE_GIT + ["-C", str(mirror), "show", f"HEAD:{ROADMAP}"],
+                                 capture_output=True, text=True, errors="replace", timeout=30)
+    if listing.returncode == 0:
+        paths = listing.stdout.splitlines()
+        if any(fnmatch.fnmatchcase(p, pattern.format(id=story)) for p in paths for pattern in STORY_PATHS):
+            return True
+    return roadmap.returncode == 0 and f"**{story}**" in roadmap.stdout
+
+
+def _git(args: list, timeout: int = 120) -> str:
+    try:
+        done = subprocess.run(SAFE_GIT + [str(a) for a in args], capture_output=True, text=True,
+                              errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ToolError(f"git {args[2] if args[0] == '-C' else args[0]} took longer than {timeout} s") from None
+    if done.returncode != 0:
+        raise ToolError(clip(done.stderr.strip() or f"git exited {done.returncode}", 1000))
+    return done.stdout.strip()
+
+
+def make_checkout(mirror: Path, dest: Path, url: str) -> dict:
+    """The repository one run's sandbox is made from (design, section 5): a local clone of
+    the freshly fetched mirror, whose objects are hardlinks into it; at the default branch
+    as GitHub has it, with every pull request's head as refs/pull/N/head; and with the
+    https URL as its origin, since sbx does not copy a local-path remote into a sandbox.
+    Returns the commit and branch it starts at."""
+    with mirror_lock(mirror):
+        update_mirror(mirror, url)
+        if not (mirror / "HEAD").exists():
+            raise ToolError("the dispatcher's mirror of the GitHub origin could not be made")
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        _git(["clone", "--local", "--quiet", "--", mirror, dest])
+        _git(["-C", dest, "fetch", "--quiet", "origin", "+refs/pull/*/head:refs/pull/*/head"])
+    _git(["-C", dest, "remote", "set-url", "origin", url], timeout=30)
+    return {"commit": _git(["-C", dest, "rev-parse", "HEAD"], timeout=30),
+            "branch": _git(["-C", dest, "symbolic-ref", "--short", "HEAD"], timeout=30)}
 
 
 # ---------------------------------------------------------------------------
@@ -302,13 +374,15 @@ def git_story_exists(project: Path, story: str, mirror: Path, url: str | None = 
 class Dispatcher:
     def __init__(self, state: State, project: Path, agentctl: str, harnesses=HARNESSES,
                  max_workers: int = 2, max_runs: int = 3, spawn=None, story_exists=None,
-                 build_network_roles=BUILD_NETWORK_ROLES):
+                 build_network_roles=BUILD_NETWORK_ROLES, checkout=None):
         self.state, self.project, self.agentctl = state, project, agentctl
         self.build_network_roles = tuple(build_network_roles)
         self.harnesses, self.max_workers, self.max_runs = tuple(harnesses), max_workers, max_runs
         self.spawn = spawn or self._spawn_runner
         self.story_exists = story_exists or (
             lambda story: git_story_exists(self.project, story, self.state.root / "mirror.git"))
+        self.checkout = checkout or (
+            lambda dest: make_checkout(self.state.root / "mirror.git", dest, origin_url(self.project)))
         self.wait_cap = WAIT_CAP
         self.stop_grace = STOP_GRACE
         self.max_requests = 16              # requests served at once, per server process
@@ -348,15 +422,18 @@ class Dispatcher:
             raise ToolError(f"the brief is over {MAX_BRIEF} characters; point to files instead")
         self._reap()                        # before the lock: reaping takes it
         if STORY_RE.fullmatch(story) and not self.story_exists(story):
-            raise ToolError(f"no directory for story {story!r} on the default branch "
-                            f"(looked for {', '.join(p.format(id=story) for p in STORY_DIRS)})")
+            raise ToolError(f"no story or feature {story!r} on the default branch (looked for "
+                            f"{', '.join(p.format(id=story) for p in STORY_PATHS)}, and "
+                            f"**{story}** in {ROADMAP})")
         with self.state.lock():
             self._check_start(role, story, harness)
             run = "r" + secrets.token_hex(4)
             pass_ = secrets.token_urlsafe(18)
             extra = EXTRA.get(role, "").format(out=OUTPUT_DIR_IN_SANDBOX)
             prompt = PREAMBLE.format(role=role, story=story, run=run, pass_=pass_,
-                                     out=OUTPUT_DIR_IN_SANDBOX, extra=extra) + brief
+                                     out=OUTPUT_DIR_IN_SANDBOX, extra=extra, start=START_MARK,
+                                     source=SOURCE_IN_SANDBOX,
+                                     setup=SETUP if role in TEST_ROLES else "") + brief
             prompt_file = self.state.root / "prompts" / f"{run}.txt"
             fd = os.open(prompt_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as out:
@@ -433,16 +510,42 @@ class Dispatcher:
             self._finish(run, "stopped" if data["status"] == "stopping" else data["status"],
                          {"exit": None, "note": "the worker was not started"})
             return 0
+        checkout = self.state.root / "checkouts" / run
+        try:
+            return self._run_in(run, data, checkout)
+        finally:
+            shutil.rmtree(checkout, ignore_errors=True)
+
+    def _run_in(self, run: str, data: dict, checkout: Path) -> int:
+        try:
+            start = self.checkout(checkout)
+        except (ToolError, OSError, subprocess.SubprocessError) as exc:
+            shutil.rmtree(checkout, ignore_errors=True)
+            self._finish(run, "failed", {"exit": None, "note": f"could not make the run's repository: {exc}"})
+            self.state.journal("runner", "failed", run=run, note=clip(str(exc), 1000))
+            return 1
+        prompt_file = self.state.root / "prompts" / f"{run}.txt"
+        prompt_file.write_text(prompt_file.read_text().replace(
+            START_MARK, f"commit {start['commit']} on {start['branch']}", 1))
+        with self.state.lock():
+            current = self.state.get_run(run)
+            current["start"] = start
+            self.state.put_run(current)
+        if current["status"] == "stopping":   # stopped while its repository was being made
+            shutil.rmtree(checkout, ignore_errors=True)
+            self._finish(run, "stopped", {"exit": None, "note": "the worker was not started"})
+            return 0
         cmd = self.command(data)
         env = dict(os.environ, PATH=os.pathsep.join([os.environ.get("PATH", ""), "/opt/homebrew/bin",
                                                      "/usr/local/bin", str(Path.home() / ".local/bin"),
                                                      "/usr/bin", "/bin"]))
+        env.pop("AGENT_PROJECT_DIR", None)  # the kit takes the repository from the directory
         stop_asked = []
         # dispatch_stop signals this runner's whole process group: agentctl gets it and
         # removes its sandbox; the runner waits for that, and kills agentctl if it takes
         # longer than the grace period.
         signal.signal(signal.SIGTERM, lambda *_: stop_asked.append(time.time()))
-        proc = subprocess.Popen(cmd, cwd=self.project, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        proc = subprocess.Popen(cmd, cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         out_chunks: list[bytes] = []
         err_chunks: list[bytes] = []
         readers = [threading.Thread(target=lambda s=s, c=c: c.append(s.read()), daemon=True)
@@ -456,6 +559,7 @@ class Dispatcher:
             time.sleep(0.5)
         for reader in readers:
             reader.join(10)
+        shutil.rmtree(checkout, ignore_errors=True)  # gone before the lead hears the run ended
         stdout = b"".join(out_chunks).decode(errors="replace")
         stderr = b"".join(err_chunks).decode(errors="replace")
         result, verdict = self._parse_result(stdout)
@@ -521,6 +625,7 @@ class Dispatcher:
                     continue
             status = "stopped" if data["status"] == "stopping" else "failed"
             self._finish(data["id"], status, {"exit": None, "note": "the runner ended without a result"})
+            shutil.rmtree(self.state.root / "checkouts" / data["id"], ignore_errors=True)
 
     def _signal(self, run: str, pid) -> None:
         # Only a live runner (holding its lock) is signalled, so a pid the system gave to
@@ -822,7 +927,8 @@ def build_network_roles(text: str) -> tuple:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--role", choices=["lead", "worker", "runner"], required=True)
-    parser.add_argument("--project", required=True, help="the repository the workers work on, on the host")
+    parser.add_argument("--project", required=True,
+                        help="the project's clone on the host; only its GitHub origin is read")
     parser.add_argument("--state", help="the state directory (default: one per project under ~/.local/state)")
     parser.add_argument("--agentctl", default=shutil.which("agentctl") or str(Path.home() / ".local/bin/agentctl"))
     parser.add_argument("--harnesses", default="claude,codex")
