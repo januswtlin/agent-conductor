@@ -2,7 +2,7 @@
 
 *English: [design.md](design.md)。兩份內容不一致時以英文版為準。*
 
-狀態：提案中，待 director 核准。第 12 節記錄 director 已做的決定。第 10 節說明哪些部分已在真實的 Mac 上實際運作過。
+狀態：已由 director 核准；透過 pull request 修改，每一個都在 director merge 時核准（第 8 節）。第 12 節記錄 director 已做的決定。第 10 節說明哪些部分已在真實的 Mac 上實際運作過。
 
 ## 1. 這是什麼
 
@@ -236,9 +236,9 @@ agent token 可以推送 branch、開啟 pull request、在其中留言並 merge
 | 把一次執行的結果交還給 host（裁決檔案、最後一則訊息） | 已見到：reviewer 的 `verdict.json` 送到了 lead |
 | 為 lead 提供明確結束的長期執行 | 已見到：在一直開著的終端機視窗中執行互動式的 `agentctl run` |
 | 單次執行可用的套件 registry（`agentctl run --build-network`） | 在 kit 中，也在它的檢查清單中（C13）；尚未透過 dispatcher 見到 |
-| worker 的 sandbox 中有專案需要的工具鏈（例如 Node） | 不在 image 裡；由專案在 brief 中安裝。已見到：在 sandbox 中執行 `sudo apt-get install -y nodejs-24` 裝好了 Node v24，來源是每個 sandbox 都連得到的 Docker Hardened Images apt repo。在 Codex 的 sandbox 中，`sudo apt-get install -y nodejs-24 npm-12` 在執行 `sudo apt-get update` 之前會失敗（issue #10） |
+| worker 的 sandbox 中有專案需要的工具鏈（例如 Node） | 不在 image 裡；由專案在 brief 中安裝。已見到：在 sandbox 中執行 `sudo apt-get install -y nodejs-24` 裝好了 Node v24，來源是每個 sandbox 都連得到的 Docker Hardened Images apt repo。在 Codex 的 sandbox 中，`sudo apt-get install -y nodejs-24 npm-12` 在執行 `sudo apt-get update` 之前會失敗（issue #10）。內含工具鏈的 template（`agentctl run --template`）已在 kit 中，並已在 Mac 上以 Claude Code 看過；dispatcher 還沒有傳入 template |
 | worker 的 sandbox 以 dispatcher 維護的 repo 建立，而非 director 的 clone | 尚未見到。Docker 的文件說 sandbox 的 clone 會取得該 repo 的 remote，本地路徑的除外；它取得哪些 ref、大型 repo 要花多久，尚不清楚 |
-| 在 kit 建議的 ruleset 中，`main-merge` 改為選用 | sandbox kit 的一個 pull request 中（`agentctl rulesets --main-merge`） |
+| 在 kit 建議的 ruleset 中，`main-merge` 改為選用 | 已在 kit 中（`agentctl rulesets --main-merge`） |
 
 ## 11. 有證據才加入
 

@@ -2,7 +2,9 @@
 
 *English: [README.md](README.md)。兩份內容不一致時以英文版為準。*
 
-這是一次性的實驗，還不是設計的一部分。它只測一個問題：Docker Sandboxes VM 裡的 agent，能不能透過 sbx 的 MCP gateway 呼叫 Mac 上的程式，再經由它啟動另一個 sandbox？如果可以，在 sandbox 裡跑的 lead 就能派出工作者，而不必離開自己的 sandbox。
+**已結束。** 已在 Mac 上看過可以運作：sandbox 裡的 agent 透過 gateway 呼叫這個 server，並由它啟動了另一個 sandbox（設計第 10 節）。`dispatcher/` 中的 dispatcher 就建立在它之上。以下內容保留作為這次實驗的紀錄。
+
+這是一次性的實驗。它只測一個問題：Docker Sandboxes VM 裡的 agent，能不能透過 sbx 的 MCP gateway 呼叫 Mac 上的程式，再經由它啟動另一個 sandbox？如果可以，在 sandbox 裡跑的 lead 就能派出工作者，而不必離開自己的 sandbox。
 
 `dispatch_probe.py` 是一個 stdio 的 MCP server，有兩個工具。`ping` 會把訊息連同 host 的時間回傳。`run_check` 會在註冊 server 時指定的那一個 repo 裡執行 `agentctl check`。gateway 在 Mac 上、所有 sandbox 之外，以你的權限執行這個 server，所以呼叫端傳入的任何參數都不會進到指令列。每次呼叫都會記錄在 script 旁的 `dispatch_probe.log`。
 

@@ -2,7 +2,7 @@
 
 *繁體中文：[design-zh-TW.md](design-zh-TW.md). The English version governs if the two differ.*
 
-Status: proposed, for the director's approval. Section 12 records the decisions the director has made. Section 10 says which parts have been seen working on a real Mac.
+Status: approved by the director; changed through pull requests, each approved when the director merges it (section 8). Section 12 records the decisions the director has made. Section 10 says which parts have been seen working on a real Mac.
 
 ## 1. What this is
 
@@ -236,9 +236,9 @@ That holds only while the default branch is not production. Two conditions keep 
 | A run's result handed back to the host (the verdict file, the last message) | Seen: the reviewer's `verdict.json` reached the lead |
 | A long-lived run that is ended explicitly, for the lead | Seen: an interactive `agentctl run` in a terminal window left open |
 | Package registries for one run (`agentctl run --build-network`) | In the kit and in its checklist (C13); not yet seen through the dispatcher |
-| A project's toolchain (Node, for example) in a worker's sandbox | Not in the image; the project installs it in the brief. Seen: `sudo apt-get install -y nodejs-24` in a sandbox gave Node v24, from the Docker Hardened Images apt repository that every sandbox reaches. In the Codex sandbox, `sudo apt-get install -y nodejs-24 npm-12` fails until `sudo apt-get update` has run (issue #10) |
+| A project's toolchain (Node, for example) in a worker's sandbox | Not in the image; the project installs it in the brief. Seen: `sudo apt-get install -y nodejs-24` in a sandbox gave Node v24, from the Docker Hardened Images apt repository that every sandbox reaches. In the Codex sandbox, `sudo apt-get install -y nodejs-24 npm-12` fails until `sudo apt-get update` has run (issue #10). A template with the toolchain in it (`agentctl run --template`) is in the kit and seen on the Mac for Claude Code; the dispatcher does not pass one yet |
 | A worker's sandbox made from a repository the dispatcher keeps, instead of the director's clone | Not yet seen. Docker's documentation says the sandbox's clone gets the repository's remotes, apart from local-path ones; which refs it gets, and how long a large repository takes, are not known |
-| The `main-merge` ruleset optional in the kit's suggested rulesets | In a pull request in the sandbox kit (`agentctl rulesets --main-merge`) |
+| The `main-merge` ruleset optional in the kit's suggested rulesets | In the kit (`agentctl rulesets --main-merge`) |
 
 ## 11. Added only on evidence
 
