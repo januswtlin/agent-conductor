@@ -138,6 +138,15 @@ lead ─► test writer ─► implementer ─► reviewer ─► fixes … ─�
 6. 每個 sandbox 取得一次性的通行憑證，把它的呼叫綁定到它的 run。
 7. 每一次呼叫、問題與答案都附加到 Mac 上的 journal，lead 可以讀取但不能更改。
 
+**worker 從哪個 repo 開始。** sandbox kit 以 Mac 上的一個 repo 建立 worker 的 sandbox：sandbox 在 `/run/sandbox/source` 唯讀地看到它，並在它的一份 clone 上工作；這份 clone 從該 repo 的 HEAD 開始，並取得它的 remote，本地路徑的 remote 除外。dispatcher 不交出 director 的 clone。它可能落後 GitHub 或停在別的 branch，它的 `origin` 可能是在 sandbox 中無法使用的 SSH URL，而 sandbox 也會看到它被忽略的檔案。dispatcher 改為在每次執行時，先 fetch 它為了查找 story 而維護的 GitHub origin bare mirror，再從中做出一個 repo：
+
+- 一份本地 clone，其 object 以 hardlink 指向 mirror，所以不論 repo 多大，都只花很少的時間與磁碟空間；
+- 位於 GitHub 上的預設 branch，並帶有每個 pull request 的 head，即 `refs/pull/N/head`；
+- `origin` 設為該 repo 的 https URL，所以持有 token 的 worker 以 https fetch 與 push；
+- 執行結束時移除。
+
+沒有 token 的 worker（例如 reviewer）從 `/run/sandbox/source` fetch 它要審查的 pull request，不經過網路。dispatcher 的前言告訴每個 worker 它從哪個 commit 開始，以及如何 fetch pull request 的 head。執行之間只保留 mirror：每次執行一個 repo，所以任何啟動都不必等待、也不會更動另一個執行的 sandbox 所依據的 repo。
+
 **lead 如何處理事件**：所有不屬於規則的事。啟動失敗、測試紅燈、一個問題、worker 沒有動靜：dispatcher 把它回報為事件，由 lead 決定是重試、更改 brief、拆分 story，還是詢問 director。流程中沒有任何寫死的部分，所以不會因為程式沒預見的案例而停滯。
 
 ## 6. 溝通
@@ -199,7 +208,7 @@ lead 的 session 重新啟動時，它從這些檔案（先讀目前的 sprint �
 | Design reviewer | 無 | 基本 | 一次執行 |
 | Reviewer | 無 | 基本，加上套件 registry | 一次執行 |
 
-**套件 registry。** 會建置與執行測試的角色（預設為 test writer、implementer 與 reviewer）取得 sandbox kit 的 `agentctl run --build-network`；它只為該 sandbox 開放 kit 的 `sandbox/allowlist-build.txt` 中的 host：npm、PyPI、Go module proxy 與其 checksum 資料庫，以及 crates.io。Designer 與 design reviewer 只讀寫文件，維持基本網路。這由 dispatcher 依角色決定，而不是由 lead 決定：網路是安全規則（原則 1）。專案以 dispatcher 的 `--build-network-roles` 選項改變哪些角色取得它（`none` 對所有角色關閉），並在 kit 的清單中刪去自己用不到的 registry。這個選項只給網路存取：它不安裝任何工具鏈。harness 的 sandbox image 裡沒有的 runtime（例如 Node），由 worker 依 lead 的 brief，從每個 sandbox 本來就連得到的 apt repo 安裝；每個 sandbox 都是全新的，所以每個要執行測試的角色的 brief 都要寫明這一步，而不只是 test writer 的（第 10 節）。這不會讓 sandbox 多連到任何 host。
+**套件 registry。** 會建置與執行測試的角色（預設為 test writer、implementer 與 reviewer）取得 sandbox kit 的 `agentctl run --build-network`；它只為該 sandbox 開放 kit 的 `sandbox/allowlist-build.txt` 中的 host：npm、PyPI、Go module proxy 與其 checksum 資料庫，以及 crates.io。Designer 與 design reviewer 只讀寫文件，維持基本網路。這由 dispatcher 依角色決定，而不是由 lead 決定：網路是安全規則（原則 1）。專案以 dispatcher 的 `--build-network-roles` 選項改變哪些角色取得它（`none` 對所有角色關閉），並在 kit 的清單中刪去自己用不到的 registry。這個選項只給網路存取：它不安裝任何工具鏈。harness 的 sandbox image 裡沒有的 runtime（例如 Node），由 worker 依 lead 的 brief，從每個 sandbox 本來就連得到的 apt repo 安裝。dispatcher 的前言告訴每個要執行測試的角色，在安裝套件之前先執行 `sudo apt-get update`：Codex 的 sandbox 少了這一步就無法安裝任何套件。每個 sandbox 都是全新的，所以每個要執行測試的角色的 brief 都要寫明要安裝什麼，而不只是 test writer 的（第 10 節）。這不會讓 sandbox 多連到任何 host。
 
 代價。每個 registry 都多了一個 sandbox 可以送出資料的 host；registry 只有在持有 sandbox 所沒有的憑證時才接受上傳，但請求的路徑與標頭仍然會送到第三方。更嚴重的是，worker 現在可以抓取並執行沒有人審查過的程式碼：套件與其安裝腳本。在 test writer 與 implementer 的 sandbox 中，這些程式碼執行的地方，proxy 會把 agent token 加到每一個送往 GitHub 的請求上，所以惡意套件可能推送到 branch、留言、開啟或 merge pull request；每一次這樣的 merge 仍然可以 revert（見下）。在沒有 token 的 reviewer sandbox 中，它只能把資料送出去。限制它的是：新的相依套件會出現在 reviewer 讀的 diff 中的 manifest 與 lockfile；安裝時使用 lockfile（`npm ci` 之類）；而 sandbox 只持有佔位用的憑證與 repo，而 repo 本來就在 GitHub 上。
 
@@ -227,7 +236,8 @@ agent token 可以推送 branch、開啟 pull request、在其中留言並 merge
 | 把一次執行的結果交還給 host（裁決檔案、最後一則訊息） | 已見到：reviewer 的 `verdict.json` 送到了 lead |
 | 為 lead 提供明確結束的長期執行 | 已見到：在一直開著的終端機視窗中執行互動式的 `agentctl run` |
 | 單次執行可用的套件 registry（`agentctl run --build-network`） | 在 kit 中，也在它的檢查清單中（C13）；尚未透過 dispatcher 見到 |
-| worker 的 sandbox 中有專案需要的工具鏈（例如 Node） | 不在 image 裡；由專案在 brief 中安裝。已見到：在 sandbox 中執行 `sudo apt-get install -y nodejs-24` 裝好了 Node v24，來源是每個 sandbox 都連得到的 Docker Hardened Images apt repo。同一個 repo 的 npm（`npm-12`）尚未試過 |
+| worker 的 sandbox 中有專案需要的工具鏈（例如 Node） | 不在 image 裡；由專案在 brief 中安裝。已見到：在 sandbox 中執行 `sudo apt-get install -y nodejs-24` 裝好了 Node v24，來源是每個 sandbox 都連得到的 Docker Hardened Images apt repo。在 Codex 的 sandbox 中，`sudo apt-get install -y nodejs-24 npm-12` 在執行 `sudo apt-get update` 之前會失敗（issue #10） |
+| worker 的 sandbox 以 dispatcher 維護的 repo 建立，而非 director 的 clone | 尚未見到。Docker 的文件說 sandbox 的 clone 會取得該 repo 的 remote，本地路徑的除外；它取得哪些 ref、大型 repo 要花多久，尚不清楚 |
 | 在 kit 建議的 ruleset 中，`main-merge` 改為選用 | sandbox kit 的一個 pull request 中（`agentctl rulesets --main-merge`） |
 
 ## 11. 有證據才加入
