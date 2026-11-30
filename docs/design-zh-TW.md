@@ -64,7 +64,7 @@ GitHub issue 只承載人的輸入：使用者的回報與問題，以及與團�
 
 服務營運者或供應者、而非使用者的功能，只有在少了它 sprint 的實際使用就會出錯時，才進入 sprint。
 
-**拆分。** 當一個功能的 sprint 開始時，lead 把它拆成 story，每個一個檔案；或在必須先讀程式碼時，派出一個 designer 來做。story 檔案說明它服務誰、它的驗收條件（WHEN ... THEN ...，盡可能每條一個測試）、它的 test case、不在範圍內的事，以及它相依的 story；之後由 implementer 加上給後續 story 的備註，修訂它的人在變更一節中加上一行。它的標題就是總覽中它那一行，一字不差。風險不寫在其中：lead 在 sprint 的總覽中提議風險。沒有需求文件、沒有設計審查，拆分也不需要 director 核准，high-risk story 除外（見下）。拆分由 lead 自行 merge。
+**拆分。** 當一個功能的 sprint 開始時，lead 把它拆成 story，每個一個檔案；或在必須先讀程式碼時，派出一個 designer 來做。story 檔案說明它服務誰、它的驗收條件（WHEN ... THEN ...，盡可能每條一個測試）、它的 test case、不在範圍內的事、它相依的 story，以及（high-risk story 才有）director 核准其驗收條件的日期，寫在它所核准的驗收條件旁；之後由 implementer 加上給後續 story 的備註，修訂它的人在變更一節中加上一行。它的標題就是總覽中它那一行，一字不差。風險不寫在其中：lead 在 sprint 的總覽中提議風險。沒有需求文件、沒有設計審查，拆分也不需要 director 核准，high-risk story 除外（見下）。拆分由 lead 自行 merge。
 
 只有當一個功能的 high-risk story 共用某個不變量或資料形狀時，該功能才有設計，即 `docs/designs/NNNN-slug.md`：一頁，寫明那個不變量或形狀，每個 story 的 reviewer 都對照它檢查。其他功能沒有設計；它們的 story 就是設計。
 
@@ -173,13 +173,13 @@ lead 以迴圈運作：派出、等待下一個事件（最多約一分鐘）、
 |---|---|---|---|
 | Roadmap，以及作為其中各行的功能 | `docs/roadmap.md` | Lead | Director，由他排定順序；它的 git 歷史就是變更紀錄 |
 | Sprint：「完成條件」、含每個 story 的描述、風險與狀態的總覽、等待 director 的事、lead 的下一步、每日狀態、review | `docs/sprints/N.md` | Lead，且只有 lead | Director：挑選它、確認其風險，並確認其「完成條件」 |
-| Story：服務誰、驗收條件、test case、不在範圍內的事、相依、給後續 story 的備註、變更 | `docs/stories/NNNN-NN-slug.md` | Lead，或 designer；備註由其 implementer 撰寫 | Lead；high-risk story 的驗收條件由 director 核准；備註由 reviewer 隨 story 一併核准 |
+| Story：服務誰、驗收條件與（high-risk 時）director 核准它們的日期、test case、不在範圍內的事、相依、給後續 story 的備註、變更 | `docs/stories/NNNN-NN-slug.md` | Lead，或 designer；備註由其 implementer 撰寫 | Lead；high-risk story 的驗收條件由 director 核准；備註由 reviewer 隨 story 一併核准 |
 | 功能設計，只在 high-risk story 共用不變量或資料形狀時才有 | `docs/designs/NNNN-slug.md` | Lead，或 designer | Lead；其中關於 high-risk 驗收條件的部分，隨該驗收條件由 director 核准 |
 | 決定紀錄 | `docs/decisions/NNNN-slug.md` | Lead | Director（pull request，或在 session 中） |
 | 問題與答案 | journal；決定了某件事的，如上所述 | Worker 與 lead | 同其所更改的檔案 |
 | 人的輸入 | GitHub issue | 使用者與團隊以外的人 | |
 
-一份紀錄的內文就是它目前的狀態。定案一場討論的人修改它，並加上「Changed <date>: …」；roadmap 不需要這一行，因為它的 git 歷史就足夠。在舊流程下寫的需求維持原樣；不再撰寫新的需求。依舊結構存放的 story、設計與備註（`docs/features/NNNN-slug/...`、`docs/specs/...`、`docs/plan.md`）也留在原處；新的一律使用上述路徑。
+一份紀錄的內文就是它目前的狀態。定案一場討論的人修改它，並加上「Changed <date>: …」；roadmap 不需要這一行，因為它的 git 歷史就足夠。在舊流程下寫的需求維持原樣；不再撰寫新的需求。依舊結構存放的 story、設計與備註（`docs/features/NNNN-slug/...`、`docs/specs/...`）也留在原處；新的一律使用上述路徑。專案的 `docs/plan.md` 是工作狀態，不是紀錄：lead 在一個 pull request 中，把它的內容搬進目前的 sprint 檔案，並刪除它。
 
 director 核准一份紀錄的方式，是 merge 它的 pull request，或在 session 中告訴 lead；後者由 lead merge，並在 pull request 中寫上「Approved by the director in session, <date>」。
 
